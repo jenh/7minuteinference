@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to ~/Library/LaunchAgents/com.sevenmi.llamaswap.plist and replace /ABSOLUTE/PATH/TO values. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sevenmi.llamaswap</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/llama-swap</string>
+    <string>--config</string>
+    <string>/ABSOLUTE/PATH/TO/7minuteinference/llama-swap.yaml</string>
+    <string>--listen</string>
+    <string>127.0.0.1:9090</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/ABSOLUTE/PATH/TO/7minuteinference</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/ABSOLUTE/PATH/TO/7minuteinference/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>LLAMA_SWAP_API_KEY</key>
+    <string>REPLACE_WITH_OPENSSL_RAND_SECRET</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>Umask</key>
+  <integer>63</integer> <!-- octal 077: owner-only log files -->
+
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/7mi/7mi-llamaswap.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/7mi/7mi-llamaswap.err.log</string>
+</dict>
+</plist>

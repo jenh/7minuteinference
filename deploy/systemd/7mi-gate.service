@@ -1,0 +1,26 @@
+[Unit]
+Description=7 Minute Inference — 7mi-gate auth & privacy proxy
+After=network-online.target llama-swap.service
+Wants=llama-swap.service
+
+[Service]
+Type=simple
+User=sevenmi
+Group=sevenmi
+EnvironmentFile=/etc/7mi/env
+ExecStart=/usr/local/bin/7mi-gate --config /etc/7mi/7mi.json --keys /etc/7mi/keys.json
+Restart=on-failure
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/7mi
+LockPersonality=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

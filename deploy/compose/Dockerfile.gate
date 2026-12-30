@@ -1,0 +1,18 @@
+# Multi-stage static build for 7mi-gate (zero third-party Go deps).
+# Production hardening: pin base images by digest (`image@sha256:...`).
+# Check current digests with: docker inspect --format='{{index .RepoDigests 0}}' <image>
+FROM golang:1.27-alpine AS builder
+WORKDIR /src
+COPY go.mod ./
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/7mi-gate ./cmd/7mi-gate \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/7mi ./cmd/7mi \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/7mi-piper-shim ./cmd/7mi-piper-shim
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/7mi-gate /usr/local/bin/7mi-gate
+COPY --from=builder /out/7mi /usr/local/bin/7mi
+COPY --from=builder /out/7mi-piper-shim /usr/local/bin/7mi-piper-shim
+ENTRYPOINT ["/usr/local/bin/7mi-gate"]
+CMD ["--config", "/etc/7mi/7mi.json", "--keys", "/etc/7mi/keys.json"]

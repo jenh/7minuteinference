@@ -1,0 +1,51 @@
+{
+  "name": "tiny",
+  "description": "Minimal PoC profile for an 8 GB laptop (Apple M1, etc.) or a 1-2 GB CPU-only VPS",
+  "minRAMGB": 2,
+  "requiresGPU": false,
+  "healthCheckTimeoutSeconds": 120,
+  "exclusiveSwap": true,
+  "models": [
+    {
+      "id": "chat-tiny",
+      "kind": "llm",
+      "description": "Qwen2.5 1.5B Instruct (Q4_K_M GGUF) — fast, compact chat & coding smoke-test model",
+      "filename": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "sourceURL": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+      "approxSizeMB": 986,
+      "ttlSeconds": 300,
+      "checkEndpoint": "/health",
+      "cmdTemplate": "llama-server --port ${PORT} --model {{MODEL_PATH}} --ctx-size 4096 --jinja --log-disable"
+    },
+    {
+      "id": "stt-tiny",
+      "kind": "stt",
+      "description": "Whisper base.en (ggml) — English speech-to-text via whisper-server",
+      "filename": "ggml-base.en.bin",
+      "sourceURL": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+      "approxSizeMB": 142,
+      "ttlSeconds": 180,
+      "checkEndpoint": "/",
+      "cmdTemplate": "whisper-server --port ${PORT} --model {{MODEL_PATH}} --inference-path /v1/audio/transcriptions"
+    },
+    {
+      "id": "tts-tiny",
+      "kind": "tts",
+      "description": "Piper en_US-lessac-medium (ONNX) — fast CPU text-to-speech (requires OpenAI-compatible HTTP shim in M2)",
+      "filename": "en_US-lessac-medium.onnx",
+      "extraFiles": [
+        {
+          "filename": "en_US-lessac-medium.onnx.json",
+          "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+          "approxSizeMB": 1
+        }
+      ],
+      "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+      "approxSizeMB": 63,
+      "ttlSeconds": 180,
+      "checkEndpoint": "/health",
+      "cmdTemplate": "7mi-piper-shim --port ${PORT} --model {{MODEL_PATH}}"
+    }
+  ]
+}

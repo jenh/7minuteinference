@@ -1,0 +1,31 @@
+[Unit]
+Description=7 Minute Inference — llama-swap router
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sevenmi
+Group=sevenmi
+EnvironmentFile=/etc/7mi/env
+ExecStart=/usr/local/bin/llama-swap --config /etc/7mi/llama-swap.yaml --listen 127.0.0.1:9090
+Restart=on-failure
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/7mi /var/lib/7mi/models
+LockPersonality=true
+RestrictSUIDSGID=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

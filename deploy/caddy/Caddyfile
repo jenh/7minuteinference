@@ -1,0 +1,31 @@
+# Hardened automatic-HTTPS front door for 7mi-gate.
+# Privacy rule: Caddy access logging is intentionally disabled here so request
+# metadata/headers aren't duplicated outside 7mi-gate's privacy-filtered slog output.
+
+{
+	# Disable Caddy's localhost admin API in production.
+	admin off
+}
+
+{$SEVENMI_DOMAIN:localhost} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Keep request body limit aligned with 7mi-gate's audio upload ceiling.
+	request_body {
+		max_size 32MB
+	}
+
+	reverse_proxy 127.0.0.1:8080 {
+		# Stream SSE tokens immediately without buffering.
+		# Remember to set "trustedProxies": ["127.0.0.1", "::1"] in 7mi.json so
+		# 7mi-gate reads real client IPs from Caddy's X-Forwarded-For header.
+		flush_interval -1
+	}
+}

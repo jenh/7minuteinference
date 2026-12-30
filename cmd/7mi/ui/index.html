@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>7mi — Private Chat &amp; Tool Approval</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" aria-hidden="true"></span>
+      <strong>7mi</strong>
+      <span class="subtitle">loopback chat · ask-before-tool</span>
+    </div>
+    <div class="controls">
+      <input id="apiKey" type="password" placeholder="Paste 7mi_... API key" autocomplete="off" spellcheck="false" aria-label="7mi API key">
+      <button id="loadModelsBtn" type="button" class="secondary">Connect</button>
+      <select id="modelSelect" aria-label="Model">
+        <option value="chat-tiny">chat-tiny</option>
+      </select>
+      <label class="toggle" title="Attach web_search tool schema (model must ask before sending anything)">
+        <input id="enableSearch" type="checkbox" checked>
+        <span>web_search</span>
+      </label>
+      <button id="clearBtn" type="button" class="secondary">Clear</button>
+    </div>
+  </header>
+
+  <main id="chat" class="chat" aria-live="polite">
+    <div class="empty-state">
+      <h1>Private inference, zero silent calls.</h1>
+      <p>Paste your <code>7mi_...</code> key above, click <strong>Connect</strong>, and chat. When <code>web_search</code> is enabled, any proposed search pauses inside an approval card showing the <strong>exact destination and outgoing query</strong> before a single byte leaves your machine.</p>
+    </div>
+  </main>
+
+  <footer class="composer">
+    <div id="statusBar" class="status" role="status">Not connected — paste your key to load models.</div>
+    <form id="chatForm" class="input-row">
+      <textarea id="promptInput" rows="2" placeholder="Ask anything... (Enter to send, Shift+Enter for newline)" required></textarea>
+      <button id="sendBtn" type="submit">Send</button>
+    </form>
+  </footer>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

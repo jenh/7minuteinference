@@ -1,0 +1,39 @@
+# Binaries
+/7mi
+/7mi-gate
+/7mi-piper-shim
+/dist/
+/bin/
+
+# Local runtime config, secrets, and keys
+7mi.json
+llama-swap.yaml
+keys.json
+*.key
+*.pem
+*.plist
+!*.plist.example
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+
+# Downloaded models, partial downloads, and logs
+/models/
+*.gguf
+*.bin
+*.onnx
+*.onnx.json
+*.part
+*.log
+
+# Local audit notes (keep private)
+SECURITY_AUDIT.md
+SECURITY_FIX_REVIEW.md
+SECURITY_FINAL_REVIEW.md
+
+# OS / editor noise
+.DS_Store
+.vscode/
+.idea/

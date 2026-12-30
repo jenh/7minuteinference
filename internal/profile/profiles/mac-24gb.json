@@ -1,0 +1,50 @@
+{
+  "name": "mac-24gb",
+  "description": "Spouse-friendly profile for a 24 GB Apple Silicon MacBook (exclusive swap + short TTL returns RAM when idle)",
+  "minRAMGB": 16,
+  "requiresGPU": false,
+  "healthCheckTimeoutSeconds": 180,
+  "exclusiveSwap": true,
+  "models": [
+    {
+      "id": "chat-14b",
+      "kind": "llm",
+      "description": "Qwen2.5 14B Instruct (Q4_K_M GGUF) — strong daily chat/coding model leaving generous macOS headroom",
+      "filename": "Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+      "sourceURL": "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+      "approxSizeMB": 8990,
+      "ttlSeconds": 240,
+      "checkEndpoint": "/health",
+      "cmdTemplate": "llama-server --port ${PORT} --model {{MODEL_PATH}} --ctx-size 8192 --jinja --log-disable"
+    },
+    {
+      "id": "stt-base",
+      "kind": "stt",
+      "description": "Whisper base.en (ggml) — fast English speech-to-text via whisper-server",
+      "filename": "ggml-base.en.bin",
+      "sourceURL": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+      "approxSizeMB": 142,
+      "ttlSeconds": 180,
+      "checkEndpoint": "/",
+      "cmdTemplate": "whisper-server --port ${PORT} --model {{MODEL_PATH}} --inference-path /v1/audio/transcriptions"
+    },
+    {
+      "id": "tts-piper",
+      "kind": "tts",
+      "description": "Piper en_US-lessac-medium (ONNX) — fast local text-to-speech via 7mi-piper-shim",
+      "filename": "en_US-lessac-medium.onnx",
+      "extraFiles": [
+        {
+          "filename": "en_US-lessac-medium.onnx.json",
+          "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+          "approxSizeMB": 1
+        }
+      ],
+      "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+      "approxSizeMB": 63,
+      "ttlSeconds": 180,
+      "checkEndpoint": "/health",
+      "cmdTemplate": "7mi-piper-shim --port ${PORT} --model {{MODEL_PATH}}"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copy to ~/Library/LaunchAgents/com.sevenmi.gate.plist and replace /ABSOLUTE/PATH/TO values. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sevenmi.gate</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/ABSOLUTE/PATH/TO/7minuteinference/bin/7mi-gate</string>
+    <string>--config</string>
+    <string>/ABSOLUTE/PATH/TO/7minuteinference/7mi.json</string>
+    <string>--keys</string>
+    <string>/ABSOLUTE/PATH/TO/7minuteinference/keys.json</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/ABSOLUTE/PATH/TO/7minuteinference</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>LLAMA_SWAP_API_KEY</key>
+    <string>REPLACE_WITH_SAME_SECRET_AS_LLAMASWAP</string>
+    <key>SEVENMI_IP_SALT</key>
+    <string>REPLACE_WITH_OPENSSL_RAND_HEX_16</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>Umask</key>
+  <integer>63</integer> <!-- octal 077: owner-only log files -->
+
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/7mi/7mi-gate.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USER/Library/Logs/7mi/7mi-gate.err.log</string>
+</dict>
+</plist>

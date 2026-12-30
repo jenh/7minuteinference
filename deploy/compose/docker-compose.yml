@@ -1,0 +1,61 @@
+# Portable 7 Minute Inference stack (VPS / Docker Compose).
+#
+# Security design:
+#   - 7mi-gate shares llama-swap's network namespace so llama-swap stays strictly
+#     bound to 127.0.0.1:9090 — keeping config.Validate()'s loopback invariant intact.
+#   - Only 127.0.0.1:8080 (7mi-gate) is published on the host, intended to sit behind
+#     Caddy (enable with `--profile tls`), Tailscale, or WireGuard.
+
+services:
+  llama-swap:
+    # For GPU hosts, swap to ghcr.io/mostlygeek/llama-swap:unified-cuda (or :unified-vulkan)
+    # and attach NVIDIA device reservations.
+    image: ${LLAMA_SWAP_IMAGE:-ghcr.io/mostlygeek/llama-swap:cpu}
+    restart: unless-stopped
+    command:
+      - --config
+      - /etc/7mi/llama-swap.yaml
+      - --listen
+      - 127.0.0.1:9090
+    environment:
+      LLAMA_SWAP_API_KEY: ${LLAMA_SWAP_API_KEY:?set LLAMA_SWAP_API_KEY in .env}
+    volumes:
+      - ../../llama-swap.yaml:/etc/7mi/llama-swap.yaml:ro
+      - ../../models:/models:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  7mi-gate:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.gate
+    restart: unless-stopped
+    depends_on:
+      - llama-swap
+    network_mode: "service:llama-swap"
+    environment:
+      LLAMA_SWAP_API_KEY: ${LLAMA_SWAP_API_KEY:?set LLAMA_SWAP_API_KEY in .env}
+      SEVENMI_IP_SALT: ${SEVENMI_IP_SALT:-}
+      SEVENMI_ALERT_WEBHOOK: ${SEVENMI_ALERT_WEBHOOK:-}
+      SEVENMI_BRAVE_API_KEY: ${SEVENMI_BRAVE_API_KEY:-}
+    volumes:
+      - ../../7mi.json:/etc/7mi/7mi.json:ro
+      - ../../keys.json:/etc/7mi/keys.json:ro
+
+  # Optional automatic HTTPS reverse proxy for public-domain VPS installs:
+  #   docker compose --profile tls up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      SEVENMI_DOMAIN: ${SEVENMI_DOMAIN:-localhost}
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

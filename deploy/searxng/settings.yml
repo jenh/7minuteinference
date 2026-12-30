@@ -1,0 +1,14 @@
+# Minimal SearXNG settings for local/loopback use with 7 Minute Inference.
+# Enable JSON format so internal/tools.SearXNGProvider can parse results + references.
+use_default_settings: true
+
+server:
+  # Set SEARXNG_SECRET in your environment (e.g., `openssl rand -hex 32`).
+  # Never expose this instance publicly — docker-compose binds strictly to 127.0.0.1:8888.
+  limiter: false
+  image_proxy: false
+
+search:
+  formats:
+    - html
+    - json
