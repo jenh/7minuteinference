@@ -20,6 +20,8 @@ go build -o ./bin/7mi-piper-shim ./cmd/7mi-piper-shim
 
 ## 3. Configure `mac-24gb` & pull models
 
+*(Want a different model or custom GGUF? See [docs/profiles.md](../../docs/profiles.md).)*
+
 ```bash
 ./bin/7mi init --driver local --profile mac-24gb
 # mac-24gb artifacts do not have pinned sha256 values yet; record printed hashes to pin them:

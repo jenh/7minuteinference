@@ -6,6 +6,8 @@ Works identically on **Amazon Lightsail, DigitalOcean, Mythic Beasts, Hetzner**,
 
 1. **Prepare config and models** (run on the VPS):
    ```bash
+   # Pick a built-in profile (`tiny`, `mac-24gb`) or your own `./my-profile.json`.
+   # See docs/profiles.md for exact models, RAM requirements, and custom GGUFs.
    go run ./cmd/7mi init --driver ssh --profile tiny
    # Edit 7mi.json: set "modelsDir": "/models" before rendering for Docker!
    go run ./cmd/7mi render -o llama-swap.yaml

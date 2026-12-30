@@ -23,6 +23,7 @@ Early build phase—M1 through M4 are in place. See [ARCHITECTURE.md](ARCHITECTU
 
 - **24 GB MacBook (auto-run via `launchd`, $0/mo):** [deploy/macos/README.md](deploy/macos/README.md)
 - **Any Linux VPS (Lightsail / DigitalOcean / Mythic Beasts / Hetzner):** [deploy/vps/README.md](deploy/vps/README.md)
+- **Model profiles & custom GGUFs:** [docs/profiles.md](docs/profiles.md)
 - **8 GB M1 model selection notes:** [docs/m1-8gb-models.md](docs/m1-8gb-models.md)
 
 ## Walkthrough (Test M1 + M2 Locally)
