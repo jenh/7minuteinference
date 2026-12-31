@@ -13,6 +13,7 @@ set -euo pipefail
 #   --allow-unverified       Allow pulling profile artifacts without a pinned sha256
 #   --build-llama-cpp        Compile llama-server from source instead of downloading a release binary
 #   --skip-models            Skip downloading models during bootstrap
+#   --version <tag>          GitHub Release tag for pre-built 7mi binaries (default: latest)
 #   --build-from-source      Force building Go binaries from source even if pre-built in /usr/local/bin
 #   --swap-gb <N>            Create /swapfile of N GB on hosts <=8 GB RAM if none exists (default: 2; 0 disables)
 #   --enable-firewall        Configure ufw/firewalld (keeps 8080/9090/8888 closed!)
@@ -23,6 +24,8 @@ KEY_LABEL="${KEY_LABEL:-owner}"
 ALLOW_UNVERIFIED="${ALLOW_UNVERIFIED:-0}"
 BUILD_LLAMA_CPP="${BUILD_LLAMA_CPP:-0}"
 SKIP_MODELS="${SKIP_MODELS:-0}"
+SEVENMI_VERSION="${SEVENMI_VERSION:-latest}"
+SEVENMI_REPO="${SEVENMI_REPO:-jenh/7minuteinference}"
 BUILD_FROM_SOURCE="${BUILD_FROM_SOURCE:-0}"
 SWAP_SIZE_GB="${SWAP_SIZE_GB:-2}"
 ENABLE_FIREWALL="${ENABLE_FIREWALL:-0}"
@@ -39,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     --allow-unverified) ALLOW_UNVERIFIED="1"; shift ;;
     --build-llama-cpp) BUILD_LLAMA_CPP="1"; shift ;;
     --skip-models) SKIP_MODELS="1"; shift ;;
+    --version) SEVENMI_VERSION="$2"; shift 2 ;;
     --build-from-source) BUILD_FROM_SOURCE="1"; shift ;;
     --swap-gb) SWAP_SIZE_GB="$2"; shift 2 ;;
     --enable-firewall) ENABLE_FIREWALL="1"; shift ;;
@@ -190,6 +194,78 @@ PY
   echo "  Installed $(go version)."
 }
 
+ensure_7mi_release() {
+  local arch api_url meta tarball_name tarball_url sums_url tmpdir expected
+  case "$(uname -m)" in
+    x86_64|amd64) arch="amd64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    *) return 1 ;;
+  esac
+
+  if [[ "${SEVENMI_VERSION}" == "latest" ]]; then
+    api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/latest"
+  else
+    api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/tags/${SEVENMI_VERSION}"
+  fi
+
+  echo "  Checking GitHub Releases (${SEVENMI_REPO}, ${SEVENMI_VERSION}, linux/${arch})..."
+  if ! meta="$(python3 - "${api_url}" "${arch}" <<'PY'
+import json, os, sys, urllib.request
+api_url, arch = sys.argv[1], sys.argv[2]
+headers = {"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"}
+tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+if tok:
+    headers["Authorization"] = f"Bearer {tok}"
+req = urllib.request.Request(api_url, headers=headers)
+with urllib.request.urlopen(req, timeout=20) as resp:
+    rel = json.load(resp)
+suffix = f"-linux-{arch}.tar.gz"
+tb_name = tb_url = sums_url = ""
+for a in rel.get("assets", []):
+    name = a.get("name", "")
+    # Use the API asset `url` (works with Accept: application/octet-stream on both public and private repos).
+    url = a.get("url", "") or a.get("browser_download_url", "")
+    if name.startswith("7mi-") and name.endswith(suffix):
+        tb_name, tb_url = name, url
+    elif name == "checksums.txt":
+        sums_url = url
+if not tb_url or not sums_url:
+    sys.exit(1)
+print(f"{tb_name} {tb_url} {sums_url}")
+PY
+  )"; then
+    echo "  No accessible pre-built release found (private repo without GH_TOKEN/GITHUB_TOKEN or no tag yet); falling back to Go build."
+    return 1
+  fi
+
+  read -r tarball_name tarball_url sums_url <<< "${meta}"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "${tmpdir}"' RETURN
+
+  local curl_auth=()
+  local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [[ -n "${tok}" ]]; then
+    curl_auth=(-H "Authorization: Bearer ${tok}")
+  fi
+
+  echo "  Downloading ${tarball_name} + checksums.txt..."
+  curl -fsSL "${curl_auth[@]}" -H "Accept: application/octet-stream" "${tarball_url}" -o "${tmpdir}/${tarball_name}"
+  curl -fsSL "${curl_auth[@]}" -H "Accept: application/octet-stream" "${sums_url}" -o "${tmpdir}/checksums.txt"
+
+  expected="$(awk -v name="${tarball_name}" '$2 == name || $2 == "./" name {print $1; exit}' "${tmpdir}/checksums.txt")"
+  if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: could not find valid sha256 for ${tarball_name} in checksums.txt" >&2
+    exit 1
+  fi
+  printf '%s  %s\n' "${expected}" "${tmpdir}/${tarball_name}" | sha256sum -c -
+
+  tar -xzf "${tmpdir}/${tarball_name}" -C "${tmpdir}"
+  local extracted="${tmpdir}/${tarball_name%.tar.gz}"
+  install -m 0755 "${extracted}/7mi" "${extracted}/7mi-gate" "${extracted}/7mi-piper-shim" /usr/local/bin/
+  echo "  Installed verified pre-built 7mi binaries to /usr/local/bin/!"
+  return 0
+}
+
 PREBUILT_READY=0
 if [[ "${BUILD_FROM_SOURCE}" != "1" ]] \
   && [[ -x /usr/local/bin/7mi ]] \
@@ -198,9 +274,12 @@ if [[ "${BUILD_FROM_SOURCE}" != "1" ]] \
   PREBUILT_READY=1
 fi
 
-echo "[2/7] Checking Go toolchain..."
+echo "[2/7] Checking 7mi binaries / Go toolchain..."
 if [[ "${PREBUILT_READY}" == "1" ]]; then
   echo "  Pre-built 7mi binaries found in /usr/local/bin; skipping Go install!"
+elif [[ "${BUILD_FROM_SOURCE}" != "1" ]] && ensure_7mi_release; then
+  PREBUILT_READY=1
+  echo "  Skipping Go install!"
 else
   ensure_go
 fi
