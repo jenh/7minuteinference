@@ -2,7 +2,7 @@
 
 Ultra-cheap cloud GPU pattern: **~$1–$3/mo idle** for S3 model storage, and **~$0.45–$0.60/hr Spot** (`g6.xlarge`, 24 GB NVIDIA L4) *only while awake*, guarded by hard daily/monthly awake-hour caps.
 
-> **Status:** Core Go plumbing (`internal/driver/aws_spot.go`, `budget.go`, `7mi aws`), `gpu-24gb` profile, and least-privilege IAM/bootstrap templates are in place and unit-tested offline. **Recommended first step:** verify a Linux host using [../vps/linux.md](../vps/linux.md) before testing Spot GPUs live.
+> **Status:** Core Go plumbing (`internal/driver/aws_spot.go`, `budget.go`, `7mi aws`), `gpu-24gb` profile, and least-privilege IAM/bootstrap templates are in place and unit-tested offline. **Recommended first step:** verify a Linux host using [deploy-linux.md](deploy-linux.md) before testing Spot GPUs live.
 
 ## Tomorrow's Verification Checklist
 
@@ -16,9 +16,9 @@ go run ./cmd/7mi aws budget --config 7mi.json
 ### 2. AWS prerequisites (one-time)
 1. **S3 bucket** in the same region as your EC2 worker (e.g., `us-east-1` — same-region S3 → EC2 is **$0 egress**).
    - Enable **Block Public Access** and default SSE-S3 encryption.
-2. **IAM role for the Spot worker** using [iam-worker-policy.json](iam-worker-policy.json) (read-only on your model prefix + `ec2:TerminateInstances` scoped strictly to `ec2:ResourceTag/7mi-role=worker`).
-3. **IAM policy for your CLI/gatekeeper** using [iam-gatekeeper-policy.json](iam-gatekeeper-policy.json).
-4. **EC2 Launch Template** using your GPU AMI + worker IAM role + security group (only `443`/`80` with Caddy, or VPN-only — **never expose `9090` or `8888`!**) + [user-data.sh](user-data.sh).
+2. **IAM role for the Spot worker** using [../deploy/aws/iam-worker-policy.json](../deploy/aws/iam-worker-policy.json) (read-only on your model prefix + `ec2:TerminateInstances` scoped strictly to `ec2:ResourceTag/7mi-role=worker`).
+3. **IAM policy for your CLI/gatekeeper** using [../deploy/aws/iam-gatekeeper-policy.json](../deploy/aws/iam-gatekeeper-policy.json).
+4. **EC2 Launch Template** using your GPU AMI + worker IAM role + security group (only `443`/`80` with Caddy, or VPN-only — **never expose `9090` or `8888`!**) + [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh).
    - Note: `7mi aws` disables on-demand fallback by default (`spotFallbackOnDemand: false`) so Spot capacity crunches won't surprise your bill.
 
 ### 3. Sync models to S3 (dry-run first!)
@@ -45,6 +45,6 @@ Always confirm zero lingering workers after testing:
 ```
 
 ## Notes & Next Polish
-- **Idle self-termination hook:** [user-data.sh](user-data.sh) uses IMDSv2 and expects `/run/7mi/last-activity` (epoch timestamp) — next small follow-up is having `7mi-gate` optionally flush `LastActivity()` to a stamp file every 30s so idle reaping is 100% automatic on EC2!
+- **Idle self-termination hook:** [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh) uses IMDSv2 and expects `/run/7mi/last-activity` (epoch timestamp) — next small follow-up is having `7mi-gate` optionally flush `LastActivity()` to a stamp file every 30s so idle reaping is 100% automatic on EC2!
 - **Optional Lambda wake trigger:** Plugs directly in front of the same `LaunchTemplateId` + `7mi-role=worker` contract once live `aws up/down` is verified.
 - **Cost estimates** (`$0.50/hr` default in `aws-spot.json`) are planning estimates only — check live AWS Spot pricing for your region/AZ.
