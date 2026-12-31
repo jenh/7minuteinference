@@ -2,14 +2,14 @@
 
 Works identically on **Amazon Lightsail, DigitalOcean, Mythic Beasts, Hetzner**, or any spare Linux box.
 
-*(Prefer a step-by-step **Debian/Ubuntu vs. CentOS/Rocky/AL2023** bare-metal guide + the graduation path to AWS Spot? See [linux.md](linux.md).)*
+*(Prefer a step-by-step **Debian/Ubuntu vs. CentOS/Rocky/AL2023** bare-metal guide + automated `build-inference.sh` + AWS Spot path? See [deploy-linux.md](deploy-linux.md).)*
 
 ## Option A — Docker Compose (Fastest)
 
 1. **Prepare config and models** (run on the VPS):
    ```bash
    # Pick a built-in profile (`tiny`, `mac-24gb`) or your own `./my-profile.json`.
-   # See docs/profiles.md for exact models, RAM requirements, and custom GGUFs.
+   # See profiles.md for exact models, RAM requirements, and custom GGUFs.
    go run ./cmd/7mi init --driver ssh --profile tiny
    # Edit 7mi.json: set "modelsDir": "/models" before rendering for Docker!
    go run ./cmd/7mi render -o llama-swap.yaml

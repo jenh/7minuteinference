@@ -16,15 +16,19 @@ Early build phase—M1 through M4 are in place. See [ARCHITECTURE.md](ARCHITECTU
 - [x] **M3:** `7mi-gate` auth proxy with hashed per-friend API keys (`7mi keys add|list|revoke`), model allowlists, rate/token limits, privacy-first `log/slog` JSON telemetry (masked/hashed IP), and debounced anomaly webhook alerts
 - [x] **M4:** Portable deployment bundle — Docker Compose (`Dockerfile.gate`, shared loopback namespace), hardened `systemd` units, privacy-clean Caddy TLS config, `internal/driver` interface, embedded `mac-24gb` profile, and macOS `launchd` auto-run guide
 - [x] **M4.5:** Approval-gated tool calling (`ask` / `deny` / `auto`) with exact outbound query preview, pluggable `searxng` + `brave` search backends, structured `references`, `/v1/tools/approvals` API, and `7mi tools pending | approve | deny`
-- [ ] **M5:** AWS ultra-cheap wake-on-request driver (S3 model vault + Lambda gatekeeper + ephemeral `g6.xlarge` Spot)
+- [x] **M5 (plumbing):** `aws-spot` driver (`internal/driver/aws_spot.go`, `budget.go`), `7mi aws init|status|up|down|budget`, embedded `gpu-24gb` profile, least-privilege IAM policies, `s3-sync.sh`, and `user-data.sh` (live AWS verification pending)
 - [ ] **M6:** Companion book / EPUB
 
-## Deployment Guides
+## Guides & Documentation (`/docs`)
 
-- **24 GB MacBook (auto-run via `launchd`, $0/mo):** [deploy/macos/README.md](deploy/macos/README.md)
-- **Any Linux VPS (Lightsail / DigitalOcean / Mythic Beasts / Hetzner):** [deploy/vps/README.md](deploy/vps/README.md)
+- **24 GB MacBook (auto-run via `launchd`, $0/mo):** [docs/deploy-macos.md](docs/deploy-macos.md)
+- **Any Linux VPS (Lightsail / DigitalOcean / Mythic Beasts / Hetzner):** [docs/deploy-vps.md](docs/deploy-vps.md) · [docs/deploy-linux.md](docs/deploy-linux.md)
+- **Private web search (SearXNG sidecar):** [docs/deploy-searxng.md](docs/deploy-searxng.md)
+- **AWS Spot GPU (`g6.xlarge` + S3 vault, ~$1–$3/mo idle):** [docs/deploy-aws.md](docs/deploy-aws.md)
 - **Model profiles & custom GGUFs:** [docs/profiles.md](docs/profiles.md)
 - **8 GB M1 model selection notes:** [docs/m1-8gb-models.md](docs/m1-8gb-models.md)
+
+> Machine-applied configs and templates live under `deploy/`; human-facing guides live under `docs/`.
 
 ## Walkthrough (Test M1 + M2 Locally)
 

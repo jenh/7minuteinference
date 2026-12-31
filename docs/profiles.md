@@ -14,6 +14,9 @@
 | **`mac-24gb`** | 24 GB Apple Silicon MacBook *(exclusive swap, 4-min TTL)* | `chat-14b` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.99 GB | Unpinned* |
 | | | `stt-base` | `stt` | `ggml-base.en.bin` | ~142 MB | Unpinned* |
 | | | `tts-piper` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~64 MB | Unpinned* |
+| **`gpu-24gb`** | AWS `g6.xlarge` (24 GB L4) or home 24 GB GPU *(CUDA `--n-gpu-layers 99`)* | `chat-14b-gpu` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.99 GB | Unpinned* |
+| | | `stt-base-gpu` | `stt` | `ggml-base.en.bin` | ~142 MB | Unpinned* |
+| | | `tts-piper-gpu` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~64 MB | Unpinned* |
 
 \* *Artifacts without a pinned `sha256` require `--allow-unverified` on first `7mi models pull`, which prints the real SHA-256 so you can verify and pin it in your profile.*
 
@@ -31,7 +34,7 @@ See **[m1-8gb-models.md](m1-8gb-models.md)** for Unsloth dynamic quant recommend
 ## Planned Profiles (Upcoming)
 
 - **`cpu-small`** — Tuned 1.5B–3B Q4 LLM + `whisper-small` + Piper for 4–8 GB Linux VPSes.
-- **`gpu-24gb`** — 8B–32B Q4/Q6 LLM + `whisper-large-v3-turbo` + Kokoro TTS for AWS `g6.xlarge` (L4 24 GB) or a home NVIDIA GPU.
+- **`gpu-24gb` upgrades** — Optional Kokoro TTS + `whisper-large-v3-turbo` entries once pinned.
 
 ---
 

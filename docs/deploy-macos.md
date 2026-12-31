@@ -20,7 +20,7 @@ go build -o ./bin/7mi-piper-shim ./cmd/7mi-piper-shim
 
 ## 3. Configure `mac-24gb` & pull models
 
-*(Want a different model or custom GGUF? See [docs/profiles.md](../../docs/profiles.md).)*
+*(Want a different model or custom GGUF? See [profiles.md](profiles.md).)*
 
 ```bash
 ./bin/7mi init --driver local --profile mac-24gb

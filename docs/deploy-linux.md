@@ -1,6 +1,6 @@
 # Linux Host Setup (Debian & CentOS / RHEL / AL2023)
 
-This guide covers a bare-metal Linux host using `systemd` (no Docker required unless you want SearXNG). Once this works cleanly, the **AWS Spot transition** at the bottom snapshots the same setup into an AMI/Launch Template.
+This guide covers a bare-metal Linux host using `systemd` (no Docker required unless you want SearXNG). You can either run the automated builder (**`sudo ./build-inference.sh`** or **`launchscript.sh`** user data, mirroring `sevenminutevpn`) or step through manually below. Once this works cleanly, the **AWS Spot transition** at the bottom snapshots the same setup into an AMI/Launch Template.
 
 > **Reminder on honest verification:** Go binaries are cross-compiled for `linux/amd64` and `linux/arm64`, and the `systemd` units are syntax-reviewed, **not yet run live** on Debian/CentOS/EC2. Run through the smoke test at the end of each section.
 
@@ -136,13 +136,13 @@ Check `journalctl -u 7mi-gate` — confirm **zero** prompt text, reply text, or 
 
 ## 7. Graduating to AWS Spot (`g6.xlarge`) after plain Linux passes
 
-Once steps 1–6 pass cleanly on a plain box, moving to ephemeral Spot GPUs in [../aws/README.md](../aws/README.md) is super predictable:
+Once steps 1–6 pass cleanly on a plain box, moving to ephemeral Spot GPUs in [deploy-aws.md](deploy-aws.md) is super predictable:
 
 1. **Spin up one temporary `g6.xlarge`** (NVIDIA GPU AMI, Ubuntu or AL2023) and repeat steps 1–6 using `--profile gpu-24gb` (with CUDA-enabled `llama-server`).
 2. **Test GPU inference** (`nvidia-smi` confirms CUDA layers offloaded, `curl` returns fast replies).
 3. **Upload `/var/lib/7mi/models` to same-region S3** using `deploy/aws/s3-sync.sh --apply` ($0 S3→EC2 egress!).
 4. **Snapshot the instance as a private AMI** *(without `/etc/7mi/keys.json` or live secrets baked in—fetch/inject them at boot!)* so Spot cold starts take seconds instead of compiling `llama.cpp` every boot.
-5. **Create the EC2 Launch Template** with that AMI, the worker IAM role ([../aws/iam-worker-policy.json](../aws/iam-worker-policy.json)), strict Security Group (only `22` from your IP + `80`/`443` or VPN), and [../aws/user-data.sh](../aws/user-data.sh).
+5. **Create the EC2 Launch Template** with that AMI, the worker IAM role ([../deploy/aws/iam-worker-policy.json](../deploy/aws/iam-worker-policy.json)), strict Security Group (only `22` from your IP + `80`/`443` or VPN), and [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh).
 6. **Terminate the temporary setup box** and drive everything with:
    ```bash
    7mi aws init --region us-east-1 --bucket YOUR_BUCKET --launch-template lt-XXXX

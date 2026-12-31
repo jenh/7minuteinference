@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 7 Minute Inference — Idempotent Linux Server Builder
+# Companion to build-vpn.sh from sevenminutevpn (https://github.com/jenh/sevenminutevpn).
+#
+# Supports: Debian / Ubuntu (apt) and CentOS Stream / Rocky / Alma / Amazon Linux 2023 (dnf).
+# Safe to run manually over SSH (`sudo ./build-inference.sh`) or via launchscript.sh user data.
+#
+# Options (flags or env vars):
+#   --profile <name>         Hardware profile (default: tiny)
+#   --key-label <name>       Label for the initial 7mi API key (default: owner)
+#   --allow-unverified       Allow pulling profile artifacts without a pinned sha256
+#   --build-llama-cpp        Compile llama-server from source if missing (slow on small VPS)
+#   --skip-models            Skip downloading models during bootstrap
+#   --enable-firewall        Configure ufw/firewalld (keeps 8080/9090/8888 closed!)
+#   --public-tls             With --enable-firewall, also open 80/tcp & 443/tcp for Caddy
+
+PROFILE="${PROFILE:-tiny}"
+KEY_LABEL="${KEY_LABEL:-owner}"
+ALLOW_UNVERIFIED="${ALLOW_UNVERIFIED:-0}"
+BUILD_LLAMA_CPP="${BUILD_LLAMA_CPP:-0}"
+SKIP_MODELS="${SKIP_MODELS:-0}"
+ENABLE_FIREWALL="${ENABLE_FIREWALL:-0}"
+PUBLIC_TLS="${PUBLIC_TLS:-0}"
+INSTALL_DIR="${INSTALL_DIR:-/opt/7minuteinference}"
+CONFIG_DIR="/etc/7mi"
+MODELS_DIR="/var/lib/7mi/models"
+FIRST_KEY_FILE="/root/7mi-first-key.txt"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --profile) PROFILE="$2"; shift 2 ;;
+    --key-label) KEY_LABEL="$2"; shift 2 ;;
+    --allow-unverified) ALLOW_UNVERIFIED="1"; shift ;;
+    --build-llama-cpp) BUILD_LLAMA_CPP="1"; shift ;;
+    --skip-models) SKIP_MODELS="1"; shift ;;
+    --enable-firewall) ENABLE_FIREWALL="1"; shift ;;
+    --public-tls) PUBLIC_TLS="1"; shift ;;
+    -h|--help)
+      sed -n '3,19p' "$0"
+      exit 0
+      ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
+done
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Please run as root (e.g. sudo ./build-inference.sh)." >&2
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "${SCRIPT_DIR}/go.mod" ]]; then
+  INSTALL_DIR="${SCRIPT_DIR}"
+fi
+
+# --- 1. Detect OS package manager ---
+if command -v apt-get >/dev/null 2>&1; then
+  PKG_MGR="apt"
+  echo "[1/7] Installing base packages (Debian/Ubuntu via apt)..."
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq ca-certificates curl git tar openssl python3 ufw build-essential cmake
+elif command -v dnf >/dev/null 2>&1; then
+  PKG_MGR="dnf"
+  echo "[1/7] Installing base packages (RHEL/CentOS/AL2023 via dnf)..."
+  PKGS=(ca-certificates git tar openssl python3 firewalld gcc gcc-c++ make cmake)
+  # Amazon Linux 2023 ships curl-minimal, which conflicts with the full curl package.
+  if ! command -v curl >/dev/null 2>&1; then
+    PKGS+=(curl)
+  fi
+  dnf install -y -q "${PKGS[@]}"
+else
+  echo "Unsupported OS: neither apt-get nor dnf found." >&2
+  exit 1
+fi
+
+# --- 2. Ensure Go >= 1.24 is installed ---
+ensure_go() {
+  if command -v go >/dev/null 2>&1; then
+    local ver
+    ver="$(go version | awk '{print $3}' | sed 's/^go//')"
+    if python3 -c "import sys; v=tuple(map(int, sys.argv[1].split('.')[:2])); sys.exit(0 if v >= (1,24) else 1)" "${ver}"; then
+      echo "  Go ${ver} already installed."
+      return
+    fi
+    echo "  Found Go ${ver} (< 1.24); installing current Go release..."
+  else
+    echo "  Go not found; installing current Go release..."
+  fi
+
+  local arch go_ver tarball url tmpdir expected
+  case "$(uname -m)" in
+    x86_64|amd64) arch="amd64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    *) echo "Unsupported CPU arch: $(uname -m)" >&2; exit 1 ;;
+  esac
+
+  go_ver="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n1)"
+  tarball="${go_ver}.linux-${arch}.tar.gz"
+  url="https://go.dev/dl/${tarball}"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "${tmpdir}"' RETURN
+
+  curl -fsSL "${url}" -o "${tmpdir}/${tarball}"
+  expected="$(curl -fsSL "${url}.sha256" | awk '{print $1}')"
+  echo "${expected}  ${tmpdir}/${tarball}" | sha256sum -c -
+
+  rm -rf /usr/local/go
+  tar -C /usr/local -xzf "${tmpdir}/${tarball}"
+  export PATH="/usr/local/go/bin:${PATH}"
+  ln -sf /usr/local/go/bin/go /usr/local/bin/go
+  echo "  Installed $(go version)."
+}
+
+echo "[2/7] Checking Go toolchain..."
+ensure_go
+
+# --- 3. Create unprivileged sevenmi user & directories ---
+echo "[3/7] Preparing user and directories..."
+if ! id -u sevenmi >/dev/null 2>&1; then
+  useradd --system --no-create-home --shell /usr/sbin/nologin sevenmi
+fi
+install -d -o sevenmi -g sevenmi -m 0750 "${CONFIG_DIR}" "${MODELS_DIR}"
+
+# --- 4. Build & install 7mi binaries ---
+echo "[4/7] Building 7mi, 7mi-gate, and 7mi-piper-shim..."
+cd "${INSTALL_DIR}"
+mkdir -p "${INSTALL_DIR}/bin"
+go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi" ./cmd/7mi
+go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi-gate" ./cmd/7mi-gate
+go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi-piper-shim" ./cmd/7mi-piper-shim
+install -m 0755 "${INSTALL_DIR}/bin/7mi" "${INSTALL_DIR}/bin/7mi-gate" "${INSTALL_DIR}/bin/7mi-piper-shim" /usr/local/bin/
+
+# Optional: compile llama-server from source if requested and missing.
+if ! command -v llama-server >/dev/null 2>&1 && [[ "${BUILD_LLAMA_CPP}" == "1" ]]; then
+  echo "  Building llama-server from source (this may take several minutes)..."
+  TMP_LLAMA="$(mktemp -d)"
+  git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${TMP_LLAMA}/llama.cpp"
+  cmake -S "${TMP_LLAMA}/llama.cpp" -B "${TMP_LLAMA}/build" -DCMAKE_BUILD_TYPE=Release
+  cmake --build "${TMP_LLAMA}/build" --config Release --target llama-server -j "$(nproc)"
+  install -m 0755 "${TMP_LLAMA}/build/bin/llama-server" /usr/local/bin/llama-server
+  rm -rf "${TMP_LLAMA}"
+fi
+
+# Relabel binaries on SELinux-enforcing systems (CentOS/RHEL/Rocky).
+if command -v restorecon >/dev/null 2>&1; then
+  restorecon -F /usr/local/bin/7mi /usr/local/bin/7mi-gate /usr/local/bin/7mi-piper-shim || true
+  for b in llama-server llama-swap whisper-server piper; do
+    if [[ -f "/usr/local/bin/${b}" ]]; then
+      restorecon -F "/usr/local/bin/${b}" || true
+    fi
+  done
+fi
+
+# --- 5. Config, internal secrets, and initial API key (idempotent) ---
+echo "[5/7] Configuring ${CONFIG_DIR} (profile=${PROFILE})..."
+if [[ ! -f "${CONFIG_DIR}/7mi.json" ]]; then
+  sudo -u sevenmi /usr/local/bin/7mi init --driver ssh --profile "${PROFILE}" --config "${CONFIG_DIR}/7mi.json"
+  python3 - "${CONFIG_DIR}/7mi.json" "${MODELS_DIR}" <<'PY'
+import json, sys
+path, models_dir = sys.argv[1], sys.argv[2]
+with open(path, "r", encoding="utf-8") as f:
+    cfg = json.load(f)
+cfg["modelsDir"] = models_dir
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+PY
+fi
+chown root:sevenmi "${CONFIG_DIR}/7mi.json"
+chmod 0640 "${CONFIG_DIR}/7mi.json"
+
+/usr/local/bin/7mi validate --config "${CONFIG_DIR}/7mi.json"
+/usr/local/bin/7mi render --config "${CONFIG_DIR}/7mi.json" -o "${CONFIG_DIR}/llama-swap.yaml"
+chown root:sevenmi "${CONFIG_DIR}/llama-swap.yaml"
+chmod 0640 "${CONFIG_DIR}/llama-swap.yaml"
+
+if [[ ! -f "${CONFIG_DIR}/env" ]]; then
+  umask 077
+  {
+    printf 'LLAMA_SWAP_API_KEY=%s\n' "$(openssl rand -base64 32)"
+    printf 'SEVENMI_IP_SALT=%s\n' "$(openssl rand -hex 16)"
+  } > "${CONFIG_DIR}/env"
+  chown root:sevenmi "${CONFIG_DIR}/env"
+  chmod 0640 "${CONFIG_DIR}/env"
+  echo "  Created ${CONFIG_DIR}/env with generated internal secrets."
+fi
+
+if [[ ! -f "${CONFIG_DIR}/keys.json" ]]; then
+  umask 077
+  sudo -u sevenmi /usr/local/bin/7mi keys add \
+    --keys "${CONFIG_DIR}/keys.json" \
+    --label "${KEY_LABEL}" \
+    --rate-per-min 60 \
+    --tool-approval ask > "${FIRST_KEY_FILE}"
+  chown sevenmi:sevenmi "${CONFIG_DIR}/keys.json"
+  chmod 0640 "${CONFIG_DIR}/keys.json"
+  chmod 0600 "${FIRST_KEY_FILE}"
+  echo "  Minted initial API key (saved root-only at ${FIRST_KEY_FILE} — copy and delete after saving!)."
+fi
+
+# --- 6. Pull models ---
+echo "[6/7] Pulling models..."
+if [[ "${SKIP_MODELS}" == "1" ]]; then
+  echo "  Skipped (--skip-models)."
+elif [[ "${ALLOW_UNVERIFIED}" == "1" ]]; then
+  sudo -u sevenmi /usr/local/bin/7mi models pull --config "${CONFIG_DIR}/7mi.json" --allow-unverified
+elif [[ "${PROFILE}" == "tiny" ]]; then
+  # Only chat-tiny has a pinned sha256 in tiny.json; pass --allow-unverified to also pull STT/TTS.
+  sudo -u sevenmi /usr/local/bin/7mi models pull --config "${CONFIG_DIR}/7mi.json" --only chat-tiny
+else
+  echo "  NOTE: ${PROFILE} artifacts are not yet sha256-pinned."
+  echo "  Run manually when ready: sudo -u sevenmi 7mi models pull --config ${CONFIG_DIR}/7mi.json --allow-unverified"
+fi
+
+# --- 7. Install systemd units & optional firewall ---
+echo "[7/7] Installing systemd units..."
+install -m 0644 "${INSTALL_DIR}/deploy/systemd/llama-swap.service" /etc/systemd/system/llama-swap.service
+install -m 0644 "${INSTALL_DIR}/deploy/systemd/7mi-gate.service" /etc/systemd/system/7mi-gate.service
+systemctl daemon-reload
+
+if [[ "${ENABLE_FIREWALL}" == "1" ]]; then
+  echo "  Configuring firewall (${PKG_MGR}) — keeping 8080, 9090, 8888 closed publicly..."
+  if [[ "${PKG_MGR}" == "apt" ]]; then
+    ufw allow OpenSSH
+    if [[ "${PUBLIC_TLS}" == "1" ]]; then
+      ufw allow 80/tcp
+      ufw allow 443/tcp
+    fi
+    ufw --force enable
+  else
+    systemctl enable --now firewalld
+    firewall-cmd --permanent --add-service=ssh
+    if [[ "${PUBLIC_TLS}" == "1" ]]; then
+      firewall-cmd --permanent --add-service=http
+      firewall-cmd --permanent --add-service=https
+    fi
+    firewall-cmd --reload
+  fi
+fi
+
+if command -v llama-swap >/dev/null 2>&1 && command -v llama-server >/dev/null 2>&1; then
+  systemctl enable --now llama-swap 7mi-gate
+  echo "  Started llama-swap and 7mi-gate!"
+else
+  echo "  systemd units installed, waiting for runtime binaries in /usr/local/bin:"
+  command -v llama-server >/dev/null 2>&1 || echo "    - missing llama-server (re-run with --build-llama-cpp or install release binary)"
+  command -v llama-swap >/dev/null 2>&1 || echo "    - missing llama-swap (install from https://github.com/mostlygeek/llama-swap/releases)"
+  echo "  Once installed, run: sudo systemctl enable --now llama-swap 7mi-gate"
+fi
+
+echo ""
+echo "Done! Next checks:"
+echo "  7mi doctor --config ${CONFIG_DIR}/7mi.json"
+if [[ -f "${FIRST_KEY_FILE}" ]]; then
+  echo "  sudo cat ${FIRST_KEY_FILE}   # save your token, then: sudo rm -f ${FIRST_KEY_FILE}"
+fi
+echo "  curl -sS http://127.0.0.1:8080/healthz"
+echo "  curl -i  http://127.0.0.1:8080/v1/models   # expect 401 without key"
