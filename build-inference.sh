@@ -344,12 +344,23 @@ PY
 }
 
 compile_llama_server() {
-  echo "  Building llama-server from source (this may take several minutes)..."
-  local tmp_llama
+  echo "  Building llama-server from source (skipping built-in UI assets)..."
+  local tmp_llama jobs mem_mb
+  jobs="$(nproc)"
+  mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)"
+  # Cap parallelism on <= 4 GB RAM boxes to avoid OOM-killing cc1plus / dropping SSH.
+  if [[ "${mem_mb}" -le 4096 ]]; then
+    jobs=1
+    echo "  Host has ${mem_mb} MB RAM; using -j 1 to avoid OOM during C++ compilation."
+  fi
   tmp_llama="$(mktemp -d)"
   git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${tmp_llama}/llama.cpp"
-  cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_OPENSSL=ON
-  cmake --build "${tmp_llama}/build" --config Release --target llama-server -j "$(nproc)"
+  cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DLLAMA_OPENSSL=ON \
+    -DLLAMA_BUILD_UI=OFF \
+    -DLLAMA_BUILD_WEBUI=OFF
+  cmake --build "${tmp_llama}/build" --config Release --target llama-server -j "${jobs}"
   rm -rf /opt/llama.cpp
   mkdir -p /opt/llama.cpp
   cp -a "${tmp_llama}/build/bin/." /opt/llama.cpp/
@@ -360,6 +371,86 @@ compile_llama_server() {
   echo "  Built and installed /usr/local/bin/llama-server."
 }
 
+ensure_llama_server_from_7mi_release() {
+  local arch api_url meta tb_name tb_url sums_url tmpdir expected
+  case "$(uname -m)" in
+    x86_64|amd64) arch="amd64" ;;
+    *) return 1 ;;
+  esac
+  if [[ "${PKG_MGR}" != "dnf" ]]; then
+    return 1
+  fi
+
+  if [[ "${SEVENMI_VERSION}" == "latest" ]]; then
+    api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/latest"
+  else
+    api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/tags/${SEVENMI_VERSION}"
+  fi
+
+  echo "  Checking ${SEVENMI_REPO} Releases for pre-built AL2023 llama-server (${arch})..."
+  if ! meta="$(python3 - "${api_url}" "${arch}" <<'PY'
+import json, os, sys, urllib.request
+api_url, arch = sys.argv[1], sys.argv[2]
+headers = {"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"}
+tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+if tok:
+    headers["Authorization"] = f"Bearer {tok}"
+req = urllib.request.Request(api_url, headers=headers)
+with urllib.request.urlopen(req, timeout=20) as resp:
+    rel = json.load(resp)
+suffix = f"-al2023-{arch}.tar.gz"
+tb_name = tb_url = sums_url = ""
+for a in rel.get("assets", []):
+    name = a.get("name", "")
+    url = a.get("url", "") or a.get("browser_download_url", "")
+    if name.startswith("llama-server-") and name.endswith(suffix):
+        tb_name, tb_url = name, url
+    elif name == "checksums.txt":
+        sums_url = url
+if not tb_url or not sums_url:
+    sys.exit(1)
+print(f"{tb_name} {tb_url} {sums_url}")
+PY
+  )"; then
+    return 1
+  fi
+
+  read -r tb_name tb_url sums_url <<< "${meta}"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "${tmpdir}"' RETURN
+
+  local curl_auth=()
+  local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [[ -n "${tok}" ]]; then
+    curl_auth=(-H "Authorization: Bearer ${tok}")
+  fi
+  curl -fsSL "${curl_auth[@]}" -H "Accept: application/octet-stream" "${tb_url}" -o "${tmpdir}/${tb_name}"
+  curl -fsSL "${curl_auth[@]}" -H "Accept: application/octet-stream" "${sums_url}" -o "${tmpdir}/checksums.txt"
+
+  expected="$(awk -v name="${tb_name}" '$2 == name || $2 == "./" name {print $1; exit}' "${tmpdir}/checksums.txt")"
+  if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "  WARNING: missing valid sha256 for ${tb_name} in checksums.txt; skipping."
+    return 1
+  fi
+  printf '%s  %s\n' "${expected}" "${tmpdir}/${tb_name}" | sha256sum -c -
+
+  rm -rf /opt/llama.cpp
+  mkdir -p /opt/llama.cpp
+  tar -xzf "${tmpdir}/${tb_name}" -C /opt/llama.cpp --strip-components=1
+  chmod -R a+rX /opt/llama.cpp
+  echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
+  ldconfig
+  ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
+
+  if /usr/local/bin/llama-server --version >/dev/null 2>&1; then
+    echo "  Installed pre-built AL2023 /usr/local/bin/llama-server!"
+    return 0
+  fi
+  rm -f /usr/local/bin/llama-server
+  rm -rf /opt/llama.cpp
+  return 1
+}
+
 ensure_llama_server() {
   if command -v llama-server >/dev/null 2>&1; then
     echo "  llama-server already installed ($(command -v llama-server))."
@@ -367,6 +458,9 @@ ensure_llama_server() {
   fi
   if [[ "${BUILD_LLAMA_CPP}" == "1" ]]; then
     compile_llama_server
+    return
+  fi
+  if ensure_llama_server_from_7mi_release; then
     return
   fi
 

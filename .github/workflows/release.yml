@@ -9,7 +9,39 @@ permissions:
   contents: write
 
 jobs:
+  build-llama-server-al2023:
+    runs-on: ubuntu-latest
+    container: amazonlinux:2023
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y -q ca-certificates git tar gzip openssl-devel pkgconf-pkg-config gcc gcc-c++ make cmake
+
+      - name: Build portable llama-server for Amazon Linux 2023 (x86_64)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          cmake -S /tmp/llama.cpp -B /tmp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DLLAMA_OPENSSL=ON \
+            -DLLAMA_BUILD_UI=OFF \
+            -DLLAMA_BUILD_WEBUI=OFF
+          cmake --build /tmp/build --config Release --target llama-server -j "$(nproc)"
+          mkdir -p dist-llama/llama-server-al2023-x64
+          cp -a /tmp/build/bin/. dist-llama/llama-server-al2023-x64/
+          tar -C dist-llama -czf "llama-server-${GITHUB_REF_NAME}-al2023-amd64.tar.gz" llama-server-al2023-x64
+          sha256sum "llama-server-${GITHUB_REF_NAME}-al2023-amd64.tar.gz" > llama-al2023-checksums.txt
+
+      - name: Upload AL2023 llama-server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-server-al2023-amd64
+          path: |
+            llama-server-*-al2023-amd64.tar.gz
+            llama-al2023-checksums.txt
+
   release:
+    needs: build-llama-server-al2023
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,6 +59,17 @@ jobs:
 
       - name: Build static release binaries
         run: ./scripts/release.sh "${GITHUB_REF_NAME}"
+
+      - name: Download AL2023 llama-server artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: llama-server-al2023-amd64
+          path: dist
+
+      - name: Combine checksums
+        run: |
+          cat dist/llama-al2023-checksums.txt >> dist/checksums.txt
+          rm -f dist/llama-al2023-checksums.txt
 
       - name: Publish GitHub Release
         env:
