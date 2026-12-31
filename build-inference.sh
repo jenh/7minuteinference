@@ -180,8 +180,8 @@ PY
   fi
 
   url="https://go.dev/dl/${tarball}"
-  tmpdir="$(mktemp -d)"
-  trap 'rm -rf "${tmpdir}"' RETURN
+  tmpdir="$(mktemp -d -p /var/tmp)"
+  trap 'rm -rf "${tmpdir:-}"; trap - RETURN' RETURN
 
   echo "  Downloading ${url}..."
   curl -fsSL "${url}" -o "${tmpdir}/${tarball}"
@@ -239,8 +239,8 @@ PY
   fi
 
   read -r tarball_name tarball_url sums_url <<< "${meta}"
-  tmpdir="$(mktemp -d)"
-  trap 'rm -rf "${tmpdir}"' RETURN
+  tmpdir="$(mktemp -d -p /var/tmp)"
+  trap 'rm -rf "${tmpdir:-}"; trap - RETURN' RETURN
 
   local curl_auth=()
   local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
@@ -353,7 +353,9 @@ compile_llama_server() {
     jobs=1
     echo "  Host has ${mem_mb} MB RAM; using -j 1 to avoid OOM during C++ compilation."
   fi
-  tmp_llama="$(mktemp -d)"
+  # Use /var/tmp (disk-backed), NOT /tmp (often a tiny RAM-backed tmpfs on AL2023/RHEL!).
+  tmp_llama="$(mktemp -d -p /var/tmp)"
+  trap 'rm -rf "${tmp_llama:-}"; trap - RETURN' RETURN
   git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${tmp_llama}/llama.cpp"
   cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -366,7 +368,6 @@ compile_llama_server() {
   echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
   ldconfig
   ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
-  rm -rf "${tmp_llama}"
   echo "  Built and installed /usr/local/bin/llama-server."
 }
 
@@ -415,8 +416,8 @@ PY
   fi
 
   read -r tb_name tb_url sums_url <<< "${meta}"
-  tmpdir="$(mktemp -d)"
-  trap 'rm -rf "${tmpdir}"' RETURN
+  tmpdir="$(mktemp -d -p /var/tmp)"
+  trap 'rm -rf "${tmpdir:-}"; trap - RETURN' RETURN
 
   local curl_auth=()
   local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
