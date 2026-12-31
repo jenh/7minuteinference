@@ -56,6 +56,11 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
+# cloud-init / Lightsail user-data runs with HOME unset, which breaks `go build`.
+export HOME="${HOME:-/root}"
+export GOPATH="${GOPATH:-${HOME}/go}"
+export GOCACHE="${GOCACHE:-${HOME}/.cache/go-build}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -f "${SCRIPT_DIR}/go.mod" ]]; then
   INSTALL_DIR="${SCRIPT_DIR}"
