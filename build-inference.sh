@@ -67,11 +67,11 @@ if command -v apt-get >/dev/null 2>&1; then
   echo "[1/7] Installing base packages (Debian/Ubuntu via apt)..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq ca-certificates curl git tar openssl python3 ufw build-essential cmake
+  apt-get install -y -qq ca-certificates curl git tar openssl libssl-dev pkg-config python3 ufw build-essential cmake
 elif command -v dnf >/dev/null 2>&1; then
   PKG_MGR="dnf"
   echo "[1/7] Installing base packages (RHEL/CentOS/AL2023 via dnf)..."
-  PKGS=(ca-certificates git tar openssl python3 firewalld gcc gcc-c++ make cmake)
+  PKGS=(ca-certificates git tar openssl openssl-devel pkgconf-pkg-config python3 firewalld gcc gcc-c++ make cmake)
   # Amazon Linux 2023 ships curl-minimal, which conflicts with the full curl package.
   if ! command -v curl >/dev/null 2>&1; then
     PKGS+=(curl)
@@ -264,7 +264,7 @@ compile_llama_server() {
   local tmp_llama
   tmp_llama="$(mktemp -d)"
   git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${tmp_llama}/llama.cpp"
-  cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" -DCMAKE_BUILD_TYPE=Release
+  cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_OPENSSL=ON
   cmake --build "${tmp_llama}/build" --config Release --target llama-server -j "$(nproc)"
   rm -rf /opt/llama.cpp
   mkdir -p /opt/llama.cpp

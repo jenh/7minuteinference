@@ -11,14 +11,14 @@ This guide covers a bare-metal Linux host using `systemd` (no Docker required un
 ### Debian / Ubuntu (`apt`)
 ```bash
 sudo apt update
-sudo apt install -y curl git ca-certificates tar build-essential cmake ufw
+sudo apt install -y curl git ca-certificates tar openssl libssl-dev pkg-config build-essential cmake ufw
 # Go (install official tarball from https://go.dev/dl/ if distro Go is older than 1.24+)
 go version
 ```
 
 ### CentOS Stream / Rocky / Alma / Amazon Linux 2023 (`dnf`)
 ```bash
-sudo dnf install -y curl git ca-certificates tar gcc gcc-c++ make cmake firewalld
+sudo dnf install -y curl git ca-certificates tar openssl openssl-devel pkgconf-pkg-config gcc gcc-c++ make cmake firewalld
 # Go (install official tarball from https://go.dev/dl/ if distro Go is older than 1.24+)
 go version
 ```
