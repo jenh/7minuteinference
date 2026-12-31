@@ -134,22 +134,46 @@ ensure_go() {
     echo "  Go not found; installing current Go release..."
   fi
 
-  local arch go_ver tarball url tmpdir expected
+  local arch meta go_ver tarball expected url tmpdir
   case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
     aarch64|arm64) arch="arm64" ;;
     *) echo "Unsupported CPU arch: $(uname -m)" >&2; exit 1 ;;
   esac
 
-  go_ver="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n1)"
-  tarball="${go_ver}.linux-${arch}.tar.gz"
+  # Use Go's official JSON download API (avoids flaky .sha256 sidecar redirects/HTML).
+  meta="$(python3 - "${arch}" <<'PY'
+import json, sys, urllib.request
+arch = sys.argv[1]
+with urllib.request.urlopen("https://go.dev/dl/?mode=json", timeout=30) as resp:
+    releases = json.load(resp)
+for rel in releases:
+    if not rel.get("stable"):
+        continue
+    for f in rel.get("files", []):
+        if f.get("os") == "linux" and f.get("arch") == arch and f.get("kind") == "archive":
+            sha = (f.get("sha256") or "").strip().lower()
+            fn = f.get("filename") or ""
+            if len(sha) != 64 or not fn.endswith(".tar.gz"):
+                continue
+            print(f"{rel['version']} {fn} {sha}")
+            sys.exit(0)
+sys.exit("could not find latest stable linux archive for arch=" + arch)
+PY
+)"
+  read -r go_ver tarball expected <<< "${meta}"
+  if [[ -z "${tarball}" || ! "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Failed to resolve valid Go tarball metadata (got: '${meta}')." >&2
+    exit 1
+  fi
+
   url="https://go.dev/dl/${tarball}"
   tmpdir="$(mktemp -d)"
   trap 'rm -rf "${tmpdir}"' RETURN
 
+  echo "  Downloading ${url}..."
   curl -fsSL "${url}" -o "${tmpdir}/${tarball}"
-  expected="$(curl -fsSL "${url}.sha256" | awk '{print $1}')"
-  echo "${expected}  ${tmpdir}/${tarball}" | sha256sum -c -
+  printf '%s  %s\n' "${expected}" "${tmpdir}/${tarball}" | sha256sum -c -
 
   rm -rf /usr/local/go
   tar -C /usr/local -xzf "${tmpdir}/${tarball}"
