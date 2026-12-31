@@ -358,8 +358,7 @@ compile_llama_server() {
   cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" \
     -DCMAKE_BUILD_TYPE=Release \
     -DLLAMA_OPENSSL=ON \
-    -DLLAMA_BUILD_UI=OFF \
-    -DLLAMA_BUILD_WEBUI=OFF
+    -DLLAMA_BUILD_UI=OFF
   cmake --build "${tmp_llama}/build" --config Release --target llama-server -j "${jobs}"
   rm -rf /opt/llama.cpp
   mkdir -p /opt/llama.cpp
