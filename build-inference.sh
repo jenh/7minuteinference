@@ -11,7 +11,7 @@ set -euo pipefail
 #   --profile <name>         Hardware profile (default: tiny)
 #   --key-label <name>       Label for the initial 7mi API key (default: owner)
 #   --allow-unverified       Allow pulling profile artifacts without a pinned sha256
-#   --build-llama-cpp        Compile llama-server from source if missing (slow on small VPS)
+#   --build-llama-cpp        Compile llama-server from source instead of downloading a release binary
 #   --skip-models            Skip downloading models during bootstrap
 #   --build-from-source      Force building Go binaries from source even if pre-built in /usr/local/bin
 #   --swap-gb <N>            Create /swapfile of N GB on hosts <=8 GB RAM if none exists (default: 2; 0 disables)
@@ -207,11 +207,144 @@ if ! id -u sevenmi >/dev/null 2>&1; then
 fi
 install -d -o sevenmi -g sevenmi -m 0750 "${CONFIG_DIR}" "${MODELS_DIR}"
 
-# --- 4. Build & install 7mi binaries ---
-echo "[4/7] Installing 7mi, 7mi-gate, and 7mi-piper-shim..."
+# --- 4. Build/install 7mi, llama-swap, and llama-server ---
+verify_github_digest() {
+  local file="$1" digest="$2"
+  if [[ -n "${digest}" && "${digest}" == sha256:* ]]; then
+    local expected="${digest#sha256:}"
+    printf '%s  %s\n' "${expected}" "${file}" | sha256sum -c -
+  else
+    echo "  (Note: GitHub release did not include a sha256 digest for $(basename "${file}").)"
+  fi
+}
+
+ensure_llama_swap() {
+  if command -v llama-swap >/dev/null 2>&1; then
+    echo "  llama-swap already installed ($(command -v llama-swap))."
+    return
+  fi
+  local arch meta url digest tmpdir
+  case "$(uname -m)" in
+    x86_64|amd64) arch="amd64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    *) echo "  Unsupported arch for pre-built llama-swap: $(uname -m)" >&2; return 1 ;;
+  esac
+
+  echo "  Fetching latest llama-swap (${arch}) from GitHub Releases..."
+  meta="$(python3 - "${arch}" <<'PY'
+import json, sys, urllib.request
+arch = sys.argv[1]
+suffix = f"_linux_{arch}.tar.gz"
+req = urllib.request.Request(
+    "https://api.github.com/repos/mostlygeek/llama-swap/releases/latest",
+    headers={"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"},
+)
+with urllib.request.urlopen(req, timeout=30) as resp:
+    rel = json.load(resp)
+for asset in rel.get("assets", []):
+    name = asset.get("name", "")
+    if name.endswith(suffix):
+        print(asset.get("browser_download_url", ""), asset.get("digest") or "")
+        sys.exit(0)
+sys.exit(f"no llama-swap asset matching *{suffix}")
+PY
+)"
+  read -r url digest <<< "${meta}"
+  tmpdir="$(mktemp -d)"
+  curl -fsSL "${url}" -o "${tmpdir}/llama-swap.tar.gz"
+  verify_github_digest "${tmpdir}/llama-swap.tar.gz" "${digest}"
+  tar -xzf "${tmpdir}/llama-swap.tar.gz" -C "${tmpdir}"
+  install -m 0755 "${tmpdir}/llama-swap" /usr/local/bin/llama-swap
+  rm -rf "${tmpdir}"
+  echo "  Installed /usr/local/bin/llama-swap."
+}
+
+compile_llama_server() {
+  echo "  Building llama-server from source (this may take several minutes)..."
+  local tmp_llama
+  tmp_llama="$(mktemp -d)"
+  git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${tmp_llama}/llama.cpp"
+  cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" -DCMAKE_BUILD_TYPE=Release
+  cmake --build "${tmp_llama}/build" --config Release --target llama-server -j "$(nproc)"
+  rm -rf /opt/llama.cpp
+  mkdir -p /opt/llama.cpp
+  cp -a "${tmp_llama}/build/bin/." /opt/llama.cpp/
+  echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
+  ldconfig
+  ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
+  rm -rf "${tmp_llama}"
+  echo "  Built and installed /usr/local/bin/llama-server."
+}
+
+ensure_llama_server() {
+  if command -v llama-server >/dev/null 2>&1; then
+    echo "  llama-server already installed ($(command -v llama-server))."
+    return
+  fi
+  if [[ "${BUILD_LLAMA_CPP}" == "1" ]]; then
+    compile_llama_server
+    return
+  fi
+
+  local arch meta url digest tmpdir
+  case "$(uname -m)" in
+    x86_64|amd64) arch="x64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    *) compile_llama_server; return ;;
+  esac
+
+  echo "  Fetching latest llama.cpp CPU release (${arch}) from GitHub Releases..."
+  if meta="$(python3 - "${arch}" <<'PY'
+import json, sys, urllib.request
+arch = sys.argv[1]
+target = f"-bin-ubuntu-{arch}.tar.gz"
+req = urllib.request.Request(
+    "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest",
+    headers={"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"},
+)
+with urllib.request.urlopen(req, timeout=30) as resp:
+    rel = json.load(resp)
+for asset in rel.get("assets", []):
+    name = asset.get("name", "")
+    # Match plain CPU archive only (skip vulkan, cuda, rocm, openvino, sycl).
+    if name.startswith("llama-") and name.endswith(target) and not any(
+        tag in name for tag in ("vulkan", "cuda", "rocm", "openvino", "sycl")
+    ):
+        print(asset.get("browser_download_url", ""), asset.get("digest") or "")
+        sys.exit(0)
+sys.exit(1)
+PY
+)"; then
+    read -r url digest <<< "${meta}"
+    tmpdir="$(mktemp -d)"
+    curl -fsSL "${url}" -o "${tmpdir}/llama.tar.gz"
+    verify_github_digest "${tmpdir}/llama.tar.gz" "${digest}"
+    rm -rf /opt/llama.cpp
+    mkdir -p /opt/llama.cpp
+    tar -xzf "${tmpdir}/llama.tar.gz" -C /opt/llama.cpp --strip-components=1
+    chmod -R a+rX /opt/llama.cpp
+    echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
+    ldconfig
+    ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
+    rm -rf "${tmpdir}"
+
+    if /usr/local/bin/llama-server --version >/dev/null 2>&1; then
+      echo "  Installed pre-built /usr/local/bin/llama-server."
+      return
+    fi
+    echo "  Pre-built binary did not run on this distro (likely glibc mismatch); falling back to source build..."
+    rm -f /usr/local/bin/llama-server
+    rm -rf /opt/llama.cpp
+  else
+    echo "  No matching pre-built CPU tarball found for ${arch}; falling back to source build..."
+  fi
+  compile_llama_server
+}
+
+echo "[4/7] Installing 7mi, llama-swap, and llama-server..."
 cd "${INSTALL_DIR}"
 if [[ "${PREBUILT_READY}" == "1" ]]; then
-  echo "  Using existing pre-built binaries in /usr/local/bin (pass --build-from-source to rebuild)."
+  echo "  Using existing pre-built 7mi binaries in /usr/local/bin (pass --build-from-source to rebuild)."
 else
   mkdir -p "${INSTALL_DIR}/bin"
   go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi" ./cmd/7mi
@@ -220,19 +353,12 @@ else
   install -m 0755 "${INSTALL_DIR}/bin/7mi" "${INSTALL_DIR}/bin/7mi-gate" "${INSTALL_DIR}/bin/7mi-piper-shim" /usr/local/bin/
 fi
 
-# Optional: compile llama-server from source if requested and missing.
-if ! command -v llama-server >/dev/null 2>&1 && [[ "${BUILD_LLAMA_CPP}" == "1" ]]; then
-  echo "  Building llama-server from source (this may take several minutes)..."
-  TMP_LLAMA="$(mktemp -d)"
-  git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${TMP_LLAMA}/llama.cpp"
-  cmake -S "${TMP_LLAMA}/llama.cpp" -B "${TMP_LLAMA}/build" -DCMAKE_BUILD_TYPE=Release
-  cmake --build "${TMP_LLAMA}/build" --config Release --target llama-server -j "$(nproc)"
-  install -m 0755 "${TMP_LLAMA}/build/bin/llama-server" /usr/local/bin/llama-server
-  rm -rf "${TMP_LLAMA}"
-fi
+ensure_llama_swap
+ensure_llama_server
 
 # Relabel binaries on SELinux-enforcing systems (CentOS/RHEL/Rocky).
 if command -v restorecon >/dev/null 2>&1; then
+  restorecon -FR /opt/llama.cpp 2>/dev/null || true
   restorecon -F /usr/local/bin/7mi /usr/local/bin/7mi-gate /usr/local/bin/7mi-piper-shim || true
   for b in llama-server llama-swap whisper-server piper; do
     if [[ -f "/usr/local/bin/${b}" ]]; then
@@ -340,7 +466,7 @@ fi
 
 echo ""
 echo "Done! Next checks:"
-echo "  7mi doctor --config ${CONFIG_DIR}/7mi.json"
+echo "  sudo 7mi doctor --config ${CONFIG_DIR}/7mi.json"
 if [[ -f "${FIRST_KEY_FILE}" ]]; then
   echo "  sudo cat ${FIRST_KEY_FILE}   # save your token, then: sudo rm -f ${FIRST_KEY_FILE}"
 fi
