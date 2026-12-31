@@ -1,0 +1,30 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOnlyModelVault",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::REPLACE_WITH_MODEL_BUCKET",
+        "arn:aws:s3:::REPLACE_WITH_MODEL_BUCKET/7mi/models/*"
+      ]
+    },
+    {
+      "Sid": "SelfTerminateOnlyTaggedWorker",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:TerminateInstances"
+      ],
+      "Resource": "arn:aws:ec2:REPLACE_REGION:REPLACE_ACCOUNT_ID:instance/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:ResourceTag/7mi-role": "worker"
+        }
+      }
+    }
+  ]
+}

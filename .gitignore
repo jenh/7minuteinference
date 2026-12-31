@@ -7,6 +7,8 @@
 
 # Local runtime config, secrets, and keys
 7mi.json
+aws-spot.json
+aws-budget.json
 llama-swap.yaml
 keys.json
 *.key

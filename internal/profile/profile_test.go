@@ -35,6 +35,17 @@ func TestEmbeddedProfilesValid(t *testing.T) {
 	if len(m.Models) != 3 {
 		t.Fatalf("expected 3 models in mac-24gb, got %d", len(m.Models))
 	}
+
+	g, err := Load("gpu-24gb")
+	if err != nil {
+		t.Fatalf("Load(gpu-24gb) error: %v", err)
+	}
+	if g.Name != "gpu-24gb" || !g.RequiresGPU || !g.ExclusiveSwap {
+		t.Fatalf("expected gpu-24gb with requiresGPU=true exclusiveSwap=true, got %+v", g)
+	}
+	if len(g.Models) != 3 {
+		t.Fatalf("expected 3 models in gpu-24gb, got %d", len(g.Models))
+	}
 }
 
 func TestUnknownProfileErrorsClearly(t *testing.T) {

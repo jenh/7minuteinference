@@ -1,0 +1,50 @@
+{
+  "name": "gpu-24gb",
+  "description": "Cloud GPU profile for AWS g6.xlarge (24 GB NVIDIA L4) or home 24 GB GPU — offloads all LLM layers to CUDA with exclusive swap",
+  "minRAMGB": 16,
+  "requiresGPU": true,
+  "healthCheckTimeoutSeconds": 180,
+  "exclusiveSwap": true,
+  "models": [
+    {
+      "id": "chat-14b-gpu",
+      "kind": "llm",
+      "description": "Qwen2.5 14B Instruct (Q4_K_M GGUF) — fast full-GPU offload on 24 GB L4 with generous KV cache",
+      "filename": "Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+      "sourceURL": "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+      "approxSizeMB": 8990,
+      "ttlSeconds": 300,
+      "checkEndpoint": "/health",
+      "cmdTemplate": "llama-server --port ${PORT} --model {{MODEL_PATH}} --ctx-size 16384 --n-gpu-layers 99 --jinja --log-disable"
+    },
+    {
+      "id": "stt-base-gpu",
+      "kind": "stt",
+      "description": "Whisper base.en (ggml) — fast English speech-to-text via whisper-server",
+      "filename": "ggml-base.en.bin",
+      "sourceURL": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+      "approxSizeMB": 142,
+      "ttlSeconds": 180,
+      "checkEndpoint": "/",
+      "cmdTemplate": "whisper-server --port ${PORT} --model {{MODEL_PATH}} --inference-path /v1/audio/transcriptions"
+    },
+    {
+      "id": "tts-piper-gpu",
+      "kind": "tts",
+      "description": "Piper en_US-lessac-medium (ONNX) — fast TTS via 7mi-piper-shim (swap to Kokoro for higher quality on GPU)",
+      "filename": "en_US-lessac-medium.onnx",
+      "extraFiles": [
+        {
+          "filename": "en_US-lessac-medium.onnx.json",
+          "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+          "approxSizeMB": 1
+        }
+      ],
+      "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+      "approxSizeMB": 63,
+      "ttlSeconds": 180,
+      "checkEndpoint": "/health",
+      "cmdTemplate": "7mi-piper-shim --port ${PORT} --model {{MODEL_PATH}}"
+    }
+  ]
+}

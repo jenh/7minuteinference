@@ -55,6 +55,8 @@ func run(args []string) error {
 		return cmdKeys(args[1:])
 	case "tools":
 		return cmdTools(args[1:])
+	case "aws":
+		return cmdAWS(args[1:])
 	case "render":
 		return cmdRender(args[1:])
 	case "version":
@@ -83,6 +85,7 @@ Commands:
   models     Inspect, check, or download profile models (list | check | pull)
   keys       Manage hashed per-friend API keys (add | list | revoke)
   tools      Inspect, approve, or deny pending tool calls (pending | approve | deny)
+  aws        Manage AWS Spot GPU worker & budget caps (init | status | up | down | budget)
   render     Generate llama-swap.yaml from 7mi.json and the active profile
   version    Print version information`)
 }
