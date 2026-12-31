@@ -13,6 +13,7 @@ set -euo pipefail
 #   --allow-unverified       Allow pulling profile artifacts without a pinned sha256
 #   --build-llama-cpp        Compile llama-server from source if missing (slow on small VPS)
 #   --skip-models            Skip downloading models during bootstrap
+#   --build-from-source      Force building Go binaries from source even if pre-built in /usr/local/bin
 #   --swap-gb <N>            Create /swapfile of N GB on hosts <=8 GB RAM if none exists (default: 2; 0 disables)
 #   --enable-firewall        Configure ufw/firewalld (keeps 8080/9090/8888 closed!)
 #   --public-tls             With --enable-firewall, also open 80/tcp & 443/tcp for Caddy
@@ -22,6 +23,7 @@ KEY_LABEL="${KEY_LABEL:-owner}"
 ALLOW_UNVERIFIED="${ALLOW_UNVERIFIED:-0}"
 BUILD_LLAMA_CPP="${BUILD_LLAMA_CPP:-0}"
 SKIP_MODELS="${SKIP_MODELS:-0}"
+BUILD_FROM_SOURCE="${BUILD_FROM_SOURCE:-0}"
 SWAP_SIZE_GB="${SWAP_SIZE_GB:-2}"
 ENABLE_FIREWALL="${ENABLE_FIREWALL:-0}"
 PUBLIC_TLS="${PUBLIC_TLS:-0}"
@@ -37,6 +39,7 @@ while [[ $# -gt 0 ]]; do
     --allow-unverified) ALLOW_UNVERIFIED="1"; shift ;;
     --build-llama-cpp) BUILD_LLAMA_CPP="1"; shift ;;
     --skip-models) SKIP_MODELS="1"; shift ;;
+    --build-from-source) BUILD_FROM_SOURCE="1"; shift ;;
     --swap-gb) SWAP_SIZE_GB="$2"; shift 2 ;;
     --enable-firewall) ENABLE_FIREWALL="1"; shift ;;
     --public-tls) PUBLIC_TLS="1"; shift ;;
@@ -182,8 +185,20 @@ PY
   echo "  Installed $(go version)."
 }
 
+PREBUILT_READY=0
+if [[ "${BUILD_FROM_SOURCE}" != "1" ]] \
+  && [[ -x /usr/local/bin/7mi ]] \
+  && [[ -x /usr/local/bin/7mi-gate ]] \
+  && [[ -x /usr/local/bin/7mi-piper-shim ]]; then
+  PREBUILT_READY=1
+fi
+
 echo "[2/7] Checking Go toolchain..."
-ensure_go
+if [[ "${PREBUILT_READY}" == "1" ]]; then
+  echo "  Pre-built 7mi binaries found in /usr/local/bin; skipping Go install!"
+else
+  ensure_go
+fi
 
 # --- 3. Create unprivileged sevenmi user & directories ---
 echo "[3/7] Preparing user and directories..."
@@ -193,13 +208,17 @@ fi
 install -d -o sevenmi -g sevenmi -m 0750 "${CONFIG_DIR}" "${MODELS_DIR}"
 
 # --- 4. Build & install 7mi binaries ---
-echo "[4/7] Building 7mi, 7mi-gate, and 7mi-piper-shim..."
+echo "[4/7] Installing 7mi, 7mi-gate, and 7mi-piper-shim..."
 cd "${INSTALL_DIR}"
-mkdir -p "${INSTALL_DIR}/bin"
-go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi" ./cmd/7mi
-go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi-gate" ./cmd/7mi-gate
-go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi-piper-shim" ./cmd/7mi-piper-shim
-install -m 0755 "${INSTALL_DIR}/bin/7mi" "${INSTALL_DIR}/bin/7mi-gate" "${INSTALL_DIR}/bin/7mi-piper-shim" /usr/local/bin/
+if [[ "${PREBUILT_READY}" == "1" ]]; then
+  echo "  Using existing pre-built binaries in /usr/local/bin (pass --build-from-source to rebuild)."
+else
+  mkdir -p "${INSTALL_DIR}/bin"
+  go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi" ./cmd/7mi
+  go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi-gate" ./cmd/7mi-gate
+  go build -trimpath -ldflags="-s -w" -o "${INSTALL_DIR}/bin/7mi-piper-shim" ./cmd/7mi-piper-shim
+  install -m 0755 "${INSTALL_DIR}/bin/7mi" "${INSTALL_DIR}/bin/7mi-gate" "${INSTALL_DIR}/bin/7mi-piper-shim" /usr/local/bin/
+fi
 
 # Optional: compile llama-server from source if requested and missing.
 if ! command -v llama-server >/dev/null 2>&1 && [[ "${BUILD_LLAMA_CPP}" == "1" ]]; then
