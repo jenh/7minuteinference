@@ -2,6 +2,8 @@
 
 Works identically on **Amazon Lightsail, DigitalOcean, Mythic Beasts, Hetzner**, or any spare Linux box.
 
+*(Prefer a step-by-step **Debian/Ubuntu vs. CentOS/Rocky/AL2023** bare-metal guide + the graduation path to AWS Spot? See [linux.md](linux.md).)*
+
 ## Option A — Docker Compose (Fastest)
 
 1. **Prepare config and models** (run on the VPS):

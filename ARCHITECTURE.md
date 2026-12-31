@@ -104,7 +104,7 @@ Both support dynamic LLM swapping, and `llama-server` router mode has zero extra
 | **`tiny`** *(PoC)* | 8 GB laptop (M1, etc.) or 1–2 GB CPU VPS | Small 0.5B–1.5B Q4 GGUF | `tiny` / `base` | Piper (CPU) | $0 local / ~$5–$12/mo VPS |
 | **`mac-24gb`** | 24 GB Apple Silicon MacBook over LAN / VPN (exclusive swap + 4 min idle TTL) | `Qwen2.5-14B-Instruct-Q4_K_M` (~9 GB) | `base.en` | Piper (CPU) | $0/mo (idle TTL frees RAM) |
 | **`cpu-small`** | 4–8 GB VPS (Lightsail, DO, Mythic Beasts) | 1.5B–3B Q4 GGUF | `small` | Piper (CPU) | ~$12–$40/mo flat |
-| **`gpu-24gb`** *(big papa)* | AWS `g6.xlarge` (L4 24 GB) or home GPU | 8B–32B Q4/Q6 GGUF | `large-v3-turbo` | Kokoro | ~$1–$3/mo S3 idle + ~$0.45–$0.60/hr Spot while awake |
+| **`gpu-24gb`** | AWS `g6.xlarge` (L4 24 GB) or home GPU | 8B–32B Q4/Q6 GGUF | `large-v3-turbo` | Kokoro | ~$1–$3/mo S3 idle + ~$0.45–$0.60/hr Spot while awake |
 
 *(Exact pinned model IDs, checksums, and download URLs live in embedded manifests under `internal/profile/profiles/` and are credited in `credits.md`. Optional future idea: an explicit opt-in external API route in `7mi-gate` for rare frontier-size requests—never a silent fallback—so private prompts never leave your box unintentionally.)*
 
