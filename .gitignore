@@ -32,6 +32,7 @@ keys.json
 SECURITY_AUDIT.md
 SECURITY_FIX_REVIEW.md
 SECURITY_FINAL_REVIEW.md
+NOTES.md
 
 # OS / editor noise
 .DS_Store

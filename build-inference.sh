@@ -13,6 +13,7 @@ set -euo pipefail
 #   --allow-unverified       Allow pulling profile artifacts without a pinned sha256
 #   --build-llama-cpp        Compile llama-server from source if missing (slow on small VPS)
 #   --skip-models            Skip downloading models during bootstrap
+#   --swap-gb <N>            Create /swapfile of N GB on hosts <=8 GB RAM if none exists (default: 2; 0 disables)
 #   --enable-firewall        Configure ufw/firewalld (keeps 8080/9090/8888 closed!)
 #   --public-tls             With --enable-firewall, also open 80/tcp & 443/tcp for Caddy
 
@@ -21,6 +22,7 @@ KEY_LABEL="${KEY_LABEL:-owner}"
 ALLOW_UNVERIFIED="${ALLOW_UNVERIFIED:-0}"
 BUILD_LLAMA_CPP="${BUILD_LLAMA_CPP:-0}"
 SKIP_MODELS="${SKIP_MODELS:-0}"
+SWAP_SIZE_GB="${SWAP_SIZE_GB:-2}"
 ENABLE_FIREWALL="${ENABLE_FIREWALL:-0}"
 PUBLIC_TLS="${PUBLIC_TLS:-0}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/7minuteinference}"
@@ -35,10 +37,11 @@ while [[ $# -gt 0 ]]; do
     --allow-unverified) ALLOW_UNVERIFIED="1"; shift ;;
     --build-llama-cpp) BUILD_LLAMA_CPP="1"; shift ;;
     --skip-models) SKIP_MODELS="1"; shift ;;
+    --swap-gb) SWAP_SIZE_GB="$2"; shift 2 ;;
     --enable-firewall) ENABLE_FIREWALL="1"; shift ;;
     --public-tls) PUBLIC_TLS="1"; shift ;;
     -h|--help)
-      sed -n '3,19p' "$0"
+      sed -n '3,20p' "$0"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 1 ;;
@@ -75,6 +78,47 @@ else
   echo "Unsupported OS: neither apt-get nor dnf found." >&2
   exit 1
 fi
+
+# --- 1.5. Ensure swapfile safety net on small-RAM VPSes (idempotent) ---
+ensure_swap() {
+  if [[ "${SWAP_SIZE_GB}" -le 0 ]]; then
+    echo "  Swap creation disabled (--swap-gb 0)."
+    return
+  fi
+  if swapon --show --noheadings 2>/dev/null | grep -q .; then
+    echo "  Swap already active; skipping."
+    return
+  fi
+  local mem_mb free_gb
+  mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+  if [[ "${mem_mb}" -gt 8192 ]]; then
+    echo "  Host has ${mem_mb} MB RAM (> 8 GB); skipping automatic swapfile."
+    return
+  fi
+  if [[ -e /swapfile ]]; then
+    echo "  /swapfile already exists; skipping."
+    return
+  fi
+  free_gb="$(df -BG / | awk 'NR==2 {gsub(/G/,"",$4); print $4}')"
+  if [[ "${free_gb}" -lt $((SWAP_SIZE_GB + 4)) ]]; then
+    echo "  Only ${free_gb} GB free on /; skipping ${SWAP_SIZE_GB} GB swapfile to avoid filling disk."
+    return
+  fi
+  echo "  Creating ${SWAP_SIZE_GB} GB /swapfile (mode 0600)..."
+  if ! fallocate -l "${SWAP_SIZE_GB}G" /swapfile 2>/dev/null; then
+    dd if=/dev/zero of=/swapfile bs=1M count=$((SWAP_SIZE_GB * 1024)) status=none
+  fi
+  chmod 0600 /swapfile
+  mkswap /swapfile >/dev/null
+  swapon /swapfile
+  if ! grep -q '^/swapfile ' /etc/fstab; then
+    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fi
+  echo "  Swap enabled (${SWAP_SIZE_GB} GB)."
+}
+
+echo "[1.5/7] Checking swap..."
+ensure_swap
 
 # --- 2. Ensure Go >= 1.24 is installed ---
 ensure_go() {

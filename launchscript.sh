@@ -5,7 +5,6 @@ set -euo pipefail
 # Mirrors launchscript.sh from sevenminutevpn (https://github.com/jenh/sevenminutevpn).
 #
 # Paste this into your VPS / Lightsail "Launch script" or EC2 "User data" box.
-# Note: While the repository is private, clone with a deploy key/PAT or use SSH manually.
 
 REPO_URL="${REPO_URL:-https://github.com/jenh/7minuteinference.git}"
 REPO_REF="${REPO_REF:-main}"
