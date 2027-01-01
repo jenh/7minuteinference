@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -20,7 +21,10 @@ const (
 	KindEmbedding = "embedding"
 )
 
-var validKinds = []string{KindLLM, KindSTT, KindTTS, KindEmbedding}
+var (
+	validKinds       = []string{KindLLM, KindSTT, KindTTS, KindEmbedding}
+	allowedExecutors = []string{"llama-server", "whisper-server", "7mi-piper-shim", "piper", "kokoro-fastapi", "vllm"}
+)
 
 // Profile describes a hardware-sized set of models (tiny, cpu-small, gpu-24gb).
 type Profile struct {
@@ -148,8 +152,13 @@ func (p Profile) Validate() error {
 		}
 		if strings.TrimSpace(m.CmdTemplate) == "" {
 			errs = append(errs, fmt.Errorf("%s.cmdTemplate must not be empty", prefix))
-		} else if !strings.Contains(m.CmdTemplate, "${PORT}") {
-			errs = append(errs, fmt.Errorf("%s.cmdTemplate must reference ${PORT} for llama-swap", prefix))
+		} else {
+			if !strings.Contains(m.CmdTemplate, "${PORT}") {
+				errs = append(errs, fmt.Errorf("%s.cmdTemplate must reference ${PORT} for llama-swap", prefix))
+			}
+			if err := validateCmdTemplate(m.CmdTemplate); err != nil {
+				errs = append(errs, fmt.Errorf("%s.cmdTemplate: %w", prefix, err))
+			}
 		}
 		if strings.TrimSpace(m.CheckEndpoint) == "" {
 			errs = append(errs, fmt.Errorf("%s.checkEndpoint must not be empty", prefix))
@@ -160,4 +169,25 @@ func (p Profile) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// validateCmdTemplate enforces an allowlist of known inference executables and
+// blocks shell chaining/substitution metacharacters (outside ${PORT} and {{MODEL_PATH}}).
+func validateCmdTemplate(tmpl string) error {
+	fields := strings.Fields(tmpl)
+	if len(fields) == 0 {
+		return errors.New("must specify an executable")
+	}
+	execBase := filepath.Base(fields[0])
+	if !slices.Contains(allowedExecutors, execBase) {
+		return fmt.Errorf("executable %q is not in allowlist (%s)", execBase, strings.Join(allowedExecutors, ", "))
+	}
+	scrubbed := strings.ReplaceAll(tmpl, "${PORT}", "")
+	scrubbed = strings.ReplaceAll(scrubbed, "{{MODEL_PATH}}", "")
+	for _, bad := range []string{";", "&&", "||", "|", "`", "$(", "\n", "\r"} {
+		if strings.Contains(scrubbed, bad) {
+			return fmt.Errorf("disallowed shell token %q in cmdTemplate", bad)
+		}
+	}
+	return nil
 }

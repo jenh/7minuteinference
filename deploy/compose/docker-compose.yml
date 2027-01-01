@@ -12,6 +12,13 @@ services:
     # and attach NVIDIA device reservations.
     image: ${LLAMA_SWAP_IMAGE:-ghcr.io/mostlygeek/llama-swap:cpu}
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     command:
       - --config
       - /etc/7mi/llama-swap.yaml
@@ -30,6 +37,11 @@ services:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.gate
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - llama-swap
     network_mode: "service:llama-swap"

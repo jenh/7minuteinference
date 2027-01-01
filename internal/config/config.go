@@ -73,13 +73,14 @@ type ToolsConfig struct {
 // LoggingConfig enforces privacy-first logging by default.
 // In LogModeProd, prompt, response, and audio content are never logged.
 type LoggingConfig struct {
-	Mode             string      `json:"mode"`
-	Format           string      `json:"format"`
-	IPMode           string      `json:"ipMode"`
-	LogPrompts       bool        `json:"logPrompts"`
-	AllowDebugPublic bool        `json:"allowDebugPublic"`
-	AlertWebhookEnv  string      `json:"alertWebhookEnv,omitempty"`
-	Alerts           AlertConfig `json:"alerts"`
+	Mode                string      `json:"mode"`
+	Format              string      `json:"format"`
+	IPMode              string      `json:"ipMode"`
+	LogPrompts          bool        `json:"logPrompts"`
+	AllowDebugPublic    bool        `json:"allowDebugPublic"`
+	AllowInsecurePublic bool        `json:"allowInsecurePublic,omitempty"`
+	AlertWebhookEnv     string      `json:"alertWebhookEnv,omitempty"`
+	Alerts              AlertConfig `json:"alerts"`
 }
 
 // AlertConfig defines thresholds for security and spend anomaly notifications.
@@ -217,6 +218,9 @@ func (c Config) Validate() error {
 	if c.Logging.Mode == LogModeDebug && !isLoopbackAddr(c.GateListen) && !c.Logging.AllowDebugPublic {
 		errs = append(errs, errors.New("logging.mode \"debug\" on a non-loopback gateListen requires logging.allowDebugPublic=true"))
 	}
+	if !isLoopbackAddr(c.GateListen) && !c.Logging.AllowInsecurePublic {
+		errs = append(errs, errors.New("non-loopback gateListen serves plaintext HTTP; keep on loopback behind Caddy/SSH tunnel or set logging.allowInsecurePublic=true (e.g., private VPN interface only)"))
+	}
 	if !isLoopbackAddr(c.LlamaSwapListen) {
 		errs = append(errs, errors.New("llamaSwapListen must bind to a loopback address so all traffic passes through 7mi-gate"))
 	}
@@ -295,6 +299,9 @@ func (c Config) Warnings() []string {
 	}
 	if c.Logging.IPMode == IPModeFull {
 		out = append(out, "logging.ipMode is \"full\" — consider \"masked\" or \"hashed\" for stronger client privacy")
+	}
+	if !isLoopbackAddr(c.GateListen) && c.Logging.AllowInsecurePublic {
+		out = append(out, "gateListen is non-loopback with allowInsecurePublic=true — ensure it is bound strictly to a private VPN (WireGuard/Tailscale) or behind TLS")
 	}
 	if c.Driver == DriverAWSSpot && c.Budget.IdleStopMinutes == 0 {
 		out = append(out, "budget.idleStopMinutes is 0 on aws-spot — GPU worker will not auto-stop when idle")

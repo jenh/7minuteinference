@@ -36,12 +36,17 @@ func TestDebugPublicRequiresExplicitOptIn(t *testing.T) {
 	cfg.GateListen = "0.0.0.0:8080"
 
 	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error for debug mode on non-loopback address without allowDebugPublic")
+		t.Fatal("expected error for debug mode on non-loopback address without allowDebugPublic/allowInsecurePublic")
 	}
 
 	cfg.Logging.AllowDebugPublic = true
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected error for plaintext non-loopback gateListen without allowInsecurePublic")
+	}
+
+	cfg.Logging.AllowInsecurePublic = true
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("expected debug mode allowed with allowDebugPublic=true, got: %v", err)
+		t.Fatalf("expected non-loopback debug mode allowed with explicit opt-ins, got: %v", err)
 	}
 }
 
