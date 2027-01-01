@@ -21,6 +21,7 @@ keys.json
 
 # Downloaded models, partial downloads, and logs
 /models/
+/.venv-piper/
 *.gguf
 *.bin
 *.onnx

@@ -481,46 +481,75 @@ ensure_llama_server() {
   if meta="$(python3 - "${arch}" <<'PY'
 import json, sys, urllib.request
 arch = sys.argv[1]
-target = f"-bin-ubuntu-{arch}.tar.gz"
 req = urllib.request.Request(
     "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest",
     headers={"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"},
 )
 with urllib.request.urlopen(req, timeout=30) as resp:
     rel = json.load(resp)
-for asset in rel.get("assets", []):
-    name = asset.get("name", "")
-    # Match plain CPU archive only (skip vulkan, cuda, rocm, openvino, sycl).
-    if name.startswith("llama-") and name.endswith(target) and not any(
-        tag in name for tag in ("vulkan", "cuda", "rocm", "openvino", "sycl")
-    ):
-        print(asset.get("browser_download_url", ""), asset.get("digest") or "")
-        sys.exit(0)
+assets = rel.get("assets", [])
+skip_tags = ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip")
+for ext in (".tar.gz", ".zip"):
+    target = f"-bin-ubuntu-{arch}{ext}"
+    for asset in assets:
+        name = asset.get("name", "")
+        if name.startswith("llama-") and name.endswith(target) and not any(tag in name.lower() for tag in skip_tags):
+            print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
+            sys.exit(0)
+cands = [a.get("name", "") for a in assets if "ubuntu" in a.get("name", "").lower()][:10]
+print(f"  Candidate ubuntu assets in {rel.get('tag_name', '?')}: {cands}", file=sys.stderr)
 sys.exit(1)
 PY
 )"; then
-    read -r url digest <<< "${meta}"
-    tmpdir="$(mktemp -d)"
-    curl -fsSL "${url}" -o "${tmpdir}/llama.tar.gz"
-    verify_github_digest "${tmpdir}/llama.tar.gz" "${digest}"
+    read -r url digest asset_name <<< "${meta}"
+    tmpdir="$(mktemp -d -p /var/tmp)"
+    trap 'rm -rf "${tmpdir:-}"; trap - RETURN' RETURN
+    local archive="${tmpdir}/${asset_name}"
+    echo "  Downloading ${asset_name}..."
+    curl -fsSL "${url}" -o "${archive}"
+    verify_github_digest "${archive}" "${digest}"
     rm -rf /opt/llama.cpp
     mkdir -p /opt/llama.cpp
-    tar -xzf "${tmpdir}/llama.tar.gz" -C /opt/llama.cpp --strip-components=1
+    if [[ "${asset_name}" == *.zip ]]; then
+      python3 - "${archive}" /opt/llama.cpp <<'PY'
+import os, pathlib, sys, zipfile
+src, dst = sys.argv[1], pathlib.Path(sys.argv[2])
+with zipfile.ZipFile(src) as zf:
+    members = zf.namelist()
+    top = members[0].split("/", 1)[0] + "/" if members and "/" in members[0] else ""
+    strip = top if top and all(m.startswith(top) for m in members) else ""
+    for info in zf.infolist():
+        rel = info.filename[len(strip):] if strip else info.filename
+        if not rel or rel.endswith("/"):
+            continue
+        out = (dst / rel).resolve()
+        if not str(out).startswith(str(dst.resolve()) + os.sep):
+            raise RuntimeError(f"unsafe zip path: {info.filename}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as r, open(out, "wb") as w:
+            w.write(r.read())
+        mode = (info.external_attr >> 16) & 0o777
+        if mode:
+            os.chmod(out, mode)
+PY
+    else
+      tar -xzf "${archive}" -C /opt/llama.cpp --strip-components=1
+    fi
     chmod -R a+rX /opt/llama.cpp
+    chmod +x /opt/llama.cpp/llama-server 2>/dev/null || true
     echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
     ldconfig
     ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
-    rm -rf "${tmpdir}"
 
     if /usr/local/bin/llama-server --version >/dev/null 2>&1; then
-      echo "  Installed pre-built /usr/local/bin/llama-server."
+      echo "  Installed pre-built /usr/local/bin/llama-server (${asset_name})."
       return
     fi
     echo "  Pre-built binary did not run on this distro (likely glibc mismatch); falling back to source build..."
     rm -f /usr/local/bin/llama-server
     rm -rf /opt/llama.cpp
   else
-    echo "  No matching pre-built CPU tarball found for ${arch}; falling back to source build..."
+    echo "  No matching pre-built CPU archive found for ${arch}; falling back to source build..."
   fi
   compile_llama_server
 }

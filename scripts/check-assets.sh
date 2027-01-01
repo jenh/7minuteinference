@@ -139,13 +139,14 @@ try:
         n
         for n in assets
         if n.startswith("llama-")
-        and n.endswith("-bin-ubuntu-x64.tar.gz")
-        and not any(tag in n for tag in ("vulkan", "cuda", "rocm", "openvino", "sycl"))
+        and (n.endswith("-bin-ubuntu-x64.tar.gz") or n.endswith("-bin-ubuntu-x64.zip"))
+        and not any(tag in n.lower() for tag in ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip"))
     ]
     if matches:
         print(f"[ok]   llama.cpp {rel.get('tag_name')} CPU x64: {matches[0]}")
     else:
-        msg = "llama.cpp missing plain CPU *-bin-ubuntu-x64.tar.gz asset"
+        cands = [n for n in assets if "ubuntu" in n.lower()][:10]
+        msg = f"llama.cpp missing plain CPU *-bin-ubuntu-x64.(tar.gz|zip) asset (ubuntu candidates: {cands})"
         print(f"[fail] {msg}")
         failures.append(msg)
 except Exception as e:

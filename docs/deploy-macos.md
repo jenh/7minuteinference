@@ -2,6 +2,8 @@
 
 This turns a 24 GB Apple Silicon MacBook into a **$0/mo** inference node for your 8 GB M1 (and optionally trusted friends over Tailscale/WireGuard), while returning all RAM to macOS after **4 minutes idle**.
 
+> **Quickest path:** run **`./build-macos.sh`** (auto-selects `mac-24gb` on ≥ 24 GB RAM; add `--install-launchd` to enable auto-run at login, `--with-voice` for Whisper + Piper, `--search-provider searxng|brave` for web search). The manual steps below walk through everything it does.
+
 ## 1. Install prerequisites (one-time)
 
 - **Go** (`brew install go`)
