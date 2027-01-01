@@ -12,6 +12,7 @@
       "description": "Qwen2.5 14B Instruct (Q4_K_M GGUF) — fast full-GPU offload on 24 GB L4 with generous KV cache",
       "filename": "Qwen2.5-14B-Instruct-Q4_K_M.gguf",
       "sourceURL": "https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF/resolve/main/Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+      "sha256": "e47ad95dad6ff848b431053b375adb5d39321290ea2c638682577dafca87c008",
       "approxSizeMB": 8990,
       "ttlSeconds": 300,
       "checkEndpoint": "/health",
@@ -23,6 +24,7 @@
       "description": "Whisper base.en (ggml) — fast English speech-to-text via whisper-server",
       "filename": "ggml-base.en.bin",
       "sourceURL": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+      "sha256": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
       "approxSizeMB": 142,
       "ttlSeconds": 180,
       "checkEndpoint": "/",
@@ -37,10 +39,12 @@
         {
           "filename": "en_US-lessac-medium.onnx.json",
           "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+          "sha256": "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
           "approxSizeMB": 1
         }
       ],
       "sourceURL": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+      "sha256": "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
       "approxSizeMB": 63,
       "ttlSeconds": 180,
       "checkEndpoint": "/health",

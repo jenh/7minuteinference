@@ -376,8 +376,16 @@ detect_cuda() {
       exit 1
       ;;
   esac
-  if [[ "${USE_CUDA}" == "1" && -x /usr/local/cuda/bin/nvcc && ! "$(command -v nvcc || true)" ]]; then
-    export PATH="/usr/local/cuda/bin:${PATH}"
+  if [[ "${USE_CUDA}" == "1" && -z "$(command -v nvcc || true)" ]]; then
+    if [[ -x /usr/local/cuda/bin/nvcc ]]; then
+      export PATH="/usr/local/cuda/bin:${PATH}"
+    else
+      local cuda_nvcc
+      cuda_nvcc="$(ls -1 /usr/local/cuda-*/bin/nvcc 2>/dev/null | sort -V | tail -n1 || true)"
+      if [[ -n "${cuda_nvcc}" ]]; then
+        export PATH="$(dirname "${cuda_nvcc}"):${PATH}"
+      fi
+    fi
   fi
 }
 
@@ -500,6 +508,35 @@ PY
   return 1
 }
 
+extract_llama_archive() {
+  local src="$1" dst="$2"
+  if [[ "${src}" == *.zip ]]; then
+    python3 - "${src}" "${dst}" <<'PY'
+import os, pathlib, sys, zipfile
+src, dst = sys.argv[1], pathlib.Path(sys.argv[2])
+with zipfile.ZipFile(src) as zf:
+    members = zf.namelist()
+    top = members[0].split("/", 1)[0] + "/" if members and "/" in members[0] else ""
+    strip = top if top and all(m.startswith(top) for m in members) else ""
+    for info in zf.infolist():
+        rel = info.filename[len(strip):] if strip else info.filename
+        if not rel or rel.endswith("/"):
+            continue
+        out = (dst / rel).resolve()
+        if not str(out).startswith(str(dst.resolve()) + os.sep):
+            raise RuntimeError(f"unsafe zip path: {info.filename}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as r, open(out, "wb") as w:
+            w.write(r.read())
+        mode = (info.external_attr >> 16) & 0o777
+        if mode:
+            os.chmod(out, mode)
+PY
+  else
+    tar -xzf "${src}" -C "${dst}" --strip-components=1
+  fi
+}
+
 ensure_llama_server() {
   if command -v llama-server >/dev/null 2>&1; then
     echo "  llama-server already installed ($(command -v llama-server))."
@@ -527,7 +564,7 @@ ensure_llama_server() {
     echo "  Fetching latest llama.cpp CPU release (${arch}) from GitHub Releases..."
   fi
   if meta="$(python3 - "${arch}" "${USE_CUDA}" <<'PY'
-import json, sys, urllib.request
+import json, re, sys, urllib.request
 arch, use_cuda = sys.argv[1], sys.argv[2] == "1"
 req = urllib.request.Request(
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",
@@ -543,8 +580,20 @@ for rel in releases:
             for asset in assets:
                 name = asset.get("name", "")
                 low = name.lower()
-                if name.startswith("llama-") and f"ubuntu-cuda" in low and f"-{arch}{ext}" in low and not low.startswith("cudart-"):
-                    print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
+                if name.startswith("llama-") and "ubuntu-cuda" in low and f"-{arch}{ext}" in low and not low.startswith("cudart-"):
+                    # Pair with companion cudart- archive if upstream ships one in the same release.
+                    cudart_url = cudart_digest = cudart_name = ""
+                    m = re.search(r"cuda-(\d+)", low)
+                    cuda_tag = f"cuda-{m.group(1)}" if m else "cuda"
+                    for ca in assets:
+                        cn = ca.get("name", "")
+                        cl = cn.lower()
+                        if cl.startswith("cudart-") and f"ubuntu-{cuda_tag}" in cl and f"-{arch}{ext}" in cl:
+                            cudart_url = ca.get("browser_download_url", "")
+                            cudart_digest = ca.get("digest") or ""
+                            cudart_name = cn
+                            break
+                    print(asset.get("browser_download_url", ""), asset.get("digest") or "-", name, cudart_url or "-", cudart_digest or "-", cudart_name or "-")
                     sys.exit(0)
     else:
         skip_tags = ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip")
@@ -553,7 +602,7 @@ for rel in releases:
             for asset in assets:
                 name = asset.get("name", "")
                 if name.startswith("llama-") and name.endswith(target) and not any(tag in name.lower() for tag in skip_tags):
-                    print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
+                    print(asset.get("browser_download_url", ""), asset.get("digest") or "-", name, "-", "-", "-")
                     sys.exit(0)
 latest = releases[0] if releases else {}
 cands = [a.get("name", "") for a in latest.get("assets", []) if "ubuntu" in a.get("name", "").lower()][:10]
@@ -561,7 +610,12 @@ print(f"  Candidate ubuntu assets in {latest.get('tag_name', '?')}: {cands}", fi
 sys.exit(1)
 PY
 )"; then
-    read -r url digest asset_name <<< "${meta}"
+    local cudart_url cudart_digest cudart_name
+    read -r url digest asset_name cudart_url cudart_digest cudart_name <<< "${meta}"
+    [[ "${digest}" == "-" ]] && digest=""
+    [[ "${cudart_url}" == "-" ]] && cudart_url=""
+    [[ "${cudart_digest}" == "-" ]] && cudart_digest=""
+    [[ "${cudart_name}" == "-" ]] && cudart_name=""
     tmpdir="$(mktemp -d -p /var/tmp)"
     trap 'rm -rf "${tmpdir:-}"; trap - RETURN' RETURN
     local archive="${tmpdir}/${asset_name}"
@@ -570,30 +624,13 @@ PY
     verify_github_digest "${archive}" "${digest}"
     rm -rf /opt/llama.cpp
     mkdir -p /opt/llama.cpp
-    if [[ "${asset_name}" == *.zip ]]; then
-      python3 - "${archive}" /opt/llama.cpp <<'PY'
-import os, pathlib, sys, zipfile
-src, dst = sys.argv[1], pathlib.Path(sys.argv[2])
-with zipfile.ZipFile(src) as zf:
-    members = zf.namelist()
-    top = members[0].split("/", 1)[0] + "/" if members and "/" in members[0] else ""
-    strip = top if top and all(m.startswith(top) for m in members) else ""
-    for info in zf.infolist():
-        rel = info.filename[len(strip):] if strip else info.filename
-        if not rel or rel.endswith("/"):
-            continue
-        out = (dst / rel).resolve()
-        if not str(out).startswith(str(dst.resolve()) + os.sep):
-            raise RuntimeError(f"unsafe zip path: {info.filename}")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        with zf.open(info) as r, open(out, "wb") as w:
-            w.write(r.read())
-        mode = (info.external_attr >> 16) & 0o777
-        if mode:
-            os.chmod(out, mode)
-PY
-    else
-      tar -xzf "${archive}" -C /opt/llama.cpp --strip-components=1
+    extract_llama_archive "${archive}" /opt/llama.cpp
+    if [[ -n "${cudart_url}" && -n "${cudart_name}" ]]; then
+      local cudart_archive="${tmpdir}/${cudart_name}"
+      echo "  Downloading companion CUDA runtime ${cudart_name}..."
+      curl -fsSL "${cudart_url}" -o "${cudart_archive}"
+      verify_github_digest "${cudart_archive}" "${cudart_digest}"
+      extract_llama_archive "${cudart_archive}" /opt/llama.cpp
     fi
     chmod -R a+rX /opt/llama.cpp
     chmod +x /opt/llama.cpp/llama-server 2>/dev/null || true
@@ -601,15 +638,30 @@ PY
     ldconfig
     ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
 
-    if /usr/local/bin/llama-server --version >/dev/null 2>&1; then
+    local cuda_ok=1
+    if [[ "${USE_CUDA}" == "1" ]]; then
+      if [[ ! -f /opt/llama.cpp/libggml-cuda.so ]]; then
+        echo "  WARNING: Pre-built CUDA archive is missing libggml-cuda.so; falling back to source build..."
+        cuda_ok=0
+      elif ldd /opt/llama.cpp/libggml-cuda.so 2>&1 | grep -q "not found"; then
+        echo "  WARNING: libggml-cuda.so has unresolved shared libraries (likely CUDA version mismatch):"
+        ldd /opt/llama.cpp/libggml-cuda.so 2>&1 | grep "not found" | sed 's/^/    /'
+        echo "  Falling back to compiling llama-server against local CUDA..."
+        cuda_ok=0
+      fi
+    fi
+
+    if [[ "${cuda_ok}" == "1" ]] && /usr/local/bin/llama-server --version >/dev/null 2>&1; then
       echo "  Installed pre-built /usr/local/bin/llama-server (${asset_name})."
       return
     fi
-    echo "  Pre-built binary did not run on this distro (likely glibc mismatch); falling back to source build..."
+    if [[ "${cuda_ok}" == "1" ]]; then
+      echo "  Pre-built binary did not run on this distro (likely glibc mismatch); falling back to source build..."
+    fi
     rm -f /usr/local/bin/llama-server
     rm -rf /opt/llama.cpp
   else
-    echo "  No matching pre-built CPU archive found for ${arch}; falling back to source build..."
+    echo "  No matching pre-built archive found for ${arch}; falling back to source build..."
   fi
   compile_llama_server
 }
@@ -907,18 +959,22 @@ if [[ "${SKIP_MODELS}" == "1" ]]; then
   echo "  Skipped (--skip-models)."
 elif [[ "${ALLOW_UNVERIFIED}" == "1" ]]; then
   sudo -u sevenmi /usr/local/bin/7mi models pull --config "${CONFIG_DIR}/7mi.json" --allow-unverified
-elif [[ "${PROFILE}" == "tiny" ]]; then
-  # Only chat-tiny has a pinned sha256 in tiny.json; pass --allow-unverified to also pull STT/TTS.
-  sudo -u sevenmi /usr/local/bin/7mi models pull --config "${CONFIG_DIR}/7mi.json" --only chat-tiny
 else
-  echo "  NOTE: ${PROFILE} artifacts are not yet sha256-pinned."
-  echo "  Run manually when ready: sudo -u sevenmi 7mi models pull --config ${CONFIG_DIR}/7mi.json --allow-unverified"
+  sudo -u sevenmi /usr/local/bin/7mi models pull --config "${CONFIG_DIR}/7mi.json"
 fi
 
 # --- 7. Install systemd units & optional firewall ---
 echo "[7/7] Installing systemd units..."
 install -m 0644 "${INSTALL_DIR}/deploy/systemd/llama-swap.service" /etc/systemd/system/llama-swap.service
 install -m 0644 "${INSTALL_DIR}/deploy/systemd/7mi-gate.service" /etc/systemd/system/7mi-gate.service
+if [[ "${USE_CUDA}" == "1" ]]; then
+  # PrivateDevices=true hides /dev/nvidia* from llama-swap and its llama-server/whisper-server children.
+  mkdir -p /etc/systemd/system/llama-swap.service.d
+  printf '[Service]\nPrivateDevices=false\n' > /etc/systemd/system/llama-swap.service.d/cuda.conf
+  echo "  Installed systemd drop-in /etc/systemd/system/llama-swap.service.d/cuda.conf (exposes /dev/nvidia*)."
+else
+  rm -f /etc/systemd/system/llama-swap.service.d/cuda.conf
+fi
 systemctl daemon-reload
 
 if [[ "${ENABLE_FIREWALL}" == "1" ]]; then
