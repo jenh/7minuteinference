@@ -14,6 +14,7 @@ set -euo pipefail
 #   --build-llama-cpp        Compile llama-server from source instead of downloading a release binary
 #   --skip-models            Skip downloading models during bootstrap
 #   --with-voice             Install whisper-server (STT) and piper (TTS via OHF piper-tts venv)
+#   --cuda <auto|on|off>     NVIDIA CUDA mode for llama-server/whisper-server (default: auto)
 #   --search-provider <name> Configure web search approval gate: searxng (default, free), brave, or none
 #   --version <tag>          GitHub Release tag for pre-built 7mi binaries (default: latest)
 #   --build-from-source      Force building Go binaries from source even if pre-built in /usr/local/bin
@@ -27,6 +28,7 @@ ALLOW_UNVERIFIED="${ALLOW_UNVERIFIED:-0}"
 BUILD_LLAMA_CPP="${BUILD_LLAMA_CPP:-0}"
 SKIP_MODELS="${SKIP_MODELS:-0}"
 WITH_VOICE="${WITH_VOICE:-0}"
+CUDA_MODE="${CUDA_MODE:-auto}"
 SEARCH_PROVIDER="${SEARCH_PROVIDER:-searxng}"
 SEVENMI_VERSION="${SEVENMI_VERSION:-latest}"
 SEVENMI_REPO="${SEVENMI_REPO:-jenh/7minuteinference}"
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --build-llama-cpp) BUILD_LLAMA_CPP="1"; shift ;;
     --skip-models) SKIP_MODELS="1"; shift ;;
     --with-voice) WITH_VOICE="1"; shift ;;
+    --cuda) CUDA_MODE="$2"; shift 2 ;;
     --search-provider) SEARCH_PROVIDER="$2"; shift 2 ;;
     --version) SEVENMI_VERSION="$2"; shift 2 ;;
     --build-from-source) BUILD_FROM_SOURCE="1"; shift ;;
@@ -349,9 +352,38 @@ PY
   echo "  Installed /usr/local/bin/llama-swap."
 }
 
+detect_cuda() {
+  USE_CUDA=0
+  case "${CUDA_MODE}" in
+    auto)
+      if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+        USE_CUDA=1
+        echo "  Detected NVIDIA GPU ($(nvidia-smi -L | head -n1)); enabling CUDA support."
+      else
+        echo "  No NVIDIA GPU detected; using CPU backend."
+      fi
+      ;;
+    on)
+      USE_CUDA=1
+      echo "  CUDA forced on (--cuda on)."
+      ;;
+    off)
+      USE_CUDA=0
+      echo "  CUDA disabled (--cuda off); using CPU backend."
+      ;;
+    *)
+      echo "Invalid --cuda value '${CUDA_MODE}' (valid: auto, on, off)" >&2
+      exit 1
+      ;;
+  esac
+  if [[ "${USE_CUDA}" == "1" && -x /usr/local/cuda/bin/nvcc && ! "$(command -v nvcc || true)" ]]; then
+    export PATH="/usr/local/cuda/bin:${PATH}"
+  fi
+}
+
 compile_llama_server() {
   echo "  Building llama-server from source (skipping built-in UI assets)..."
-  local tmp_llama jobs mem_mb
+  local tmp_llama jobs mem_mb cmake_flags
   jobs="$(nproc)"
   mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)"
   # Cap parallelism on <= 4 GB RAM boxes to avoid OOM-killing cc1plus / dropping SSH.
@@ -359,14 +391,21 @@ compile_llama_server() {
     jobs=1
     echo "  Host has ${mem_mb} MB RAM; using -j 1 to avoid OOM during C++ compilation."
   fi
+  cmake_flags=(-DCMAKE_BUILD_TYPE=Release -DLLAMA_OPENSSL=ON -DLLAMA_BUILD_UI=OFF)
+  if [[ "${USE_CUDA}" == "1" ]]; then
+    if ! command -v nvcc >/dev/null 2>&1; then
+      echo "ERROR: CUDA enabled but nvcc (CUDA Toolkit) not found in PATH or /usr/local/cuda/bin." >&2
+      echo "  Install the NVIDIA CUDA Toolkit (https://developer.nvidia.com/cuda-downloads) or pass --cuda off." >&2
+      exit 1
+    fi
+    echo "  Compiling llama-server with -DGGML_CUDA=ON..."
+    cmake_flags+=(-DGGML_CUDA=ON)
+  fi
   # Use /var/tmp (disk-backed), NOT /tmp (often a tiny RAM-backed tmpfs on AL2023/RHEL!).
   tmp_llama="$(mktemp -d -p /var/tmp)"
   trap 'rm -rf "${tmp_llama:-}"; trap - RETURN' RETURN
   git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${tmp_llama}/llama.cpp"
-  cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DLLAMA_OPENSSL=ON \
-    -DLLAMA_BUILD_UI=OFF
+  cmake -S "${tmp_llama}/llama.cpp" -B "${tmp_llama}/build" "${cmake_flags[@]}"
   cmake --build "${tmp_llama}/build" --config Release --target llama-server -j "${jobs}"
   rm -rf /opt/llama.cpp
   mkdir -p /opt/llama.cpp
@@ -470,38 +509,52 @@ ensure_llama_server() {
     compile_llama_server
     return
   fi
-  if ensure_llama_server_from_7mi_release; then
+  # Skip CPU-only release tarballs when CUDA is enabled.
+  if [[ "${USE_CUDA}" != "1" ]] && ensure_llama_server_from_7mi_release; then
     return
   fi
 
-  local arch meta url digest tmpdir
+  local arch meta url digest asset_name tmpdir
   case "$(uname -m)" in
     x86_64|amd64) arch="x64" ;;
     aarch64|arm64) arch="arm64" ;;
     *) compile_llama_server; return ;;
   esac
 
-  echo "  Fetching latest llama.cpp CPU release (${arch}) from GitHub Releases..."
-  if meta="$(python3 - "${arch}" <<'PY'
+  if [[ "${USE_CUDA}" == "1" ]]; then
+    echo "  Fetching latest llama.cpp CUDA release (${arch}) from GitHub Releases..."
+  else
+    echo "  Fetching latest llama.cpp CPU release (${arch}) from GitHub Releases..."
+  fi
+  if meta="$(python3 - "${arch}" "${USE_CUDA}" <<'PY'
 import json, sys, urllib.request
-arch = sys.argv[1]
+arch, use_cuda = sys.argv[1], sys.argv[2] == "1"
 req = urllib.request.Request(
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",
     headers={"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"},
 )
 with urllib.request.urlopen(req, timeout=30) as resp:
     releases = json.load(resp)
-skip_tags = ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip")
 # Scan the newest 10 releases because releases/latest can briefly lack pre-built binary assets.
 for rel in releases:
     assets = rel.get("assets", [])
-    for ext in (".tar.gz", ".zip"):
-        target = f"-bin-ubuntu-{arch}{ext}"
-        for asset in assets:
-            name = asset.get("name", "")
-            if name.startswith("llama-") and name.endswith(target) and not any(tag in name.lower() for tag in skip_tags):
-                print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
-                sys.exit(0)
+    if use_cuda:
+        for ext in (".tar.gz", ".zip"):
+            for asset in assets:
+                name = asset.get("name", "")
+                low = name.lower()
+                if name.startswith("llama-") and f"ubuntu-cuda" in low and f"-{arch}{ext}" in low and not low.startswith("cudart-"):
+                    print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
+                    sys.exit(0)
+    else:
+        skip_tags = ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip")
+        for ext in (".tar.gz", ".zip"):
+            target = f"-bin-ubuntu-{arch}{ext}"
+            for asset in assets:
+                name = asset.get("name", "")
+                if name.startswith("llama-") and name.endswith(target) and not any(tag in name.lower() for tag in skip_tags):
+                    print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
+                    sys.exit(0)
 latest = releases[0] if releases else {}
 cands = [a.get("name", "") for a in latest.get("assets", []) if "ubuntu" in a.get("name", "").lower()][:10]
 print(f"  Candidate ubuntu assets in {latest.get('tag_name', '?')}: {cands}", file=sys.stderr)
@@ -592,7 +645,7 @@ ensure_whisper_server() {
     flavor=""
   fi
 
-  if [[ -n "${flavor}" && -n "${arch}" ]]; then
+  if [[ -n "${flavor}" && -n "${arch}" && "${USE_CUDA}" != "1" ]]; then
     if [[ "${SEVENMI_VERSION}" == "latest" ]]; then
       api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/latest"
     else
@@ -665,7 +718,12 @@ PY
   tmp_w="$(mktemp -d -p /var/tmp)"
   trap 'rm -rf "${tmp_w:-}"; trap - RETURN' RETURN
   git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git "${tmp_w}/whisper.cpp"
-  cmake -S "${tmp_w}/whisper.cpp" -B "${tmp_w}/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=ON
+  local w_flags=(-DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=ON)
+  if [[ "${USE_CUDA}" == "1" ]] && command -v nvcc >/dev/null 2>&1; then
+    echo "  Compiling whisper-server with -DGGML_CUDA=ON..."
+    w_flags+=(-DGGML_CUDA=ON)
+  fi
+  cmake -S "${tmp_w}/whisper.cpp" -B "${tmp_w}/build" "${w_flags[@]}"
   cmake --build "${tmp_w}/build" --config Release --target whisper-server -j "${jobs}"
   rm -rf /opt/whisper.cpp
   mkdir -p /opt/whisper.cpp
@@ -688,6 +746,7 @@ ensure_piper() {
   echo "  Installed /usr/local/bin/piper."
 }
 
+detect_cuda
 ensure_llama_swap
 ensure_llama_server
 if [[ "${WITH_VOICE}" == "1" ]]; then

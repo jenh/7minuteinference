@@ -30,6 +30,16 @@ Early build phase—M1 through M4 are in place. See [ARCHITECTURE.md](ARCHITECTU
 
 > Machine-applied configs and templates live under `deploy/`; human-facing guides live under `docs/`.
 
+## Hardware & Platform Support
+
+| Platform / Accelerator | Status | Notes |
+| :--- | :--- | :--- |
+| **Apple Silicon (Metal)** | Supported | Automatic via Homebrew `llama.cpp`; use `./build-macos.sh` |
+| **Linux x86_64 (CPU)** | Supported | Pre-built AL2023 & Ubuntu binaries in GitHub Releases (`build-inference.sh`) |
+| **Linux x86_64 (NVIDIA CUDA)** | Supported (`--cuda auto`) | Auto-detects `nvidia-smi`; fetches CUDA `llama.cpp` release or compiles `-DGGML_CUDA=ON` (`nvcc` required for source build). Docker users can use `llama-swap:unified-cuda`. |
+| **Linux arm64 (CPU)** | Source fallback | Go binaries pre-built; `llama-server`/`whisper-server` compile from source in `/var/tmp` |
+| **AMD ROCm / Vulkan / Intel GPU** | Bring-your-own binary | Pre-install `llama-server` on `PATH` (or use `llama-swap:unified-vulkan` container); installer skips overwriting it |
+
 ## Walkthrough (Test M1 + M2 Locally)
 
 1. **Run all unit tests:**

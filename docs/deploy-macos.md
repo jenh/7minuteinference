@@ -2,7 +2,7 @@
 
 This turns a 24 GB Apple Silicon MacBook into a **$0/mo** inference node for your 8 GB M1 (and optionally trusted friends over Tailscale/WireGuard), while returning all RAM to macOS after **4 minutes idle**.
 
-> **Quickest path:** run **`./build-macos.sh`** (auto-selects `mac-24gb` on ≥ 24 GB RAM; add `--install-launchd` to enable auto-run at login, `--with-voice` for Whisper + Piper, `--search-provider searxng|brave` for web search). The manual steps below walk through everything it does.
+> **Quickest path:** run **`./build-macos.sh`** (auto-selects `mac-24gb` on ≥ 24 GB RAM; add `--install-launchd` to enable auto-run at login, `--with-voice --allow-unverified` for Whisper + Piper, `--search-provider searxng|brave` for web search). Voice is opt-in by default so the base install stays smaller and strictly SHA-256 verified on `tiny`. You can safely re-run `./build-macos.sh --with-voice --allow-unverified` later—it keeps your existing `7mi.json` and `keys.json` intact. The manual steps below walk through everything it does.
 
 ## 1. Install prerequisites (one-time)
 

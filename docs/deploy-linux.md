@@ -134,7 +134,28 @@ Check `journalctl -u 7mi-gate` — confirm **zero** prompt text, reply text, or 
 
 ---
 
-## 7. Graduating to AWS Spot (`g6.xlarge`) after plain Linux passes
+## Optional: Enabling Voice (STT + TTS) & Search
+
+Voice (`whisper-server` + `piper-tts`) is **opt-in by default** so the default install stays lean (~400–600 MB smaller, no Python venv) and **100% SHA-256 verified** (`chat-tiny` is pinned; voice artifacts are not pinned yet).
+
+### On initial deploy
+```bash
+sudo ./build-inference.sh --profile tiny --with-voice --allow-unverified --enable-firewall
+```
+*(SearXNG web search is enabled by default with `toolApproval=ask`. Pass `--search-provider brave` or `--search-provider none` to change it. NVIDIA GPUs are auto-detected via `--cuda auto` — pass `--cuda on` to require CUDA or `--cuda off` for CPU-only. For AMD/Vulkan/Intel GPUs, install your own `llama-server` into `/usr/local/bin/` first and the installer will keep it untouched.)*
+
+### After the fact (safe on an already-running server!)
+`build-inference.sh` is idempotent—it keeps your existing `/etc/7mi/7mi.json`, secrets, and `keys.json`:
+```bash
+cd /opt/7minuteinference
+sudo ./build-inference.sh --profile tiny --with-voice --allow-unverified
+sudo systemctl restart llama-swap 7mi-gate
+sudo 7mi doctor --config /etc/7mi/7mi.json
+```
+
+---
+
+## 7. Graduating to AWS Spot (`g6.xlarge`) after Linux verification passes
 
 Once steps 1–6 pass cleanly on a plain box, moving to ephemeral Spot GPUs in [deploy-aws.md](deploy-aws.md) is super predictable:
 
