@@ -658,6 +658,11 @@ PY
         LD_LIBRARY_PATH="/opt/llama.cpp${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" ldd /opt/llama.cpp/libggml-cuda.so 2>&1 | grep "not found" | sed 's/^/    /'
         echo "  Falling back to compiling llama-server against local CUDA..."
         cuda_ok=0
+      elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 \
+        && ! /usr/local/bin/llama-server --list-devices 2>&1 | grep -qi "CUDA"; then
+        echo "  WARNING: NVIDIA GPU is present, but pre-built llama-server did not detect any CUDA device (likely driver older than pre-built CUDA runtime)."
+        echo "  Falling back to compiling llama-server against local CUDA..."
+        cuda_ok=0
       fi
     fi
 
