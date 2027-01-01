@@ -32,7 +32,7 @@ jobs:
           sha256sum "llama-server-${GITHUB_REF_NAME}-al2023-amd64.tar.gz" > llama-al2023-checksums.txt
 
       - name: Upload AL2023 llama-server artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: llama-server-al2023-amd64
           path: |
@@ -61,7 +61,7 @@ jobs:
           sha256sum "whisper-server-${GITHUB_REF_NAME}-al2023-amd64.tar.gz" > whisper-al2023-checksums.txt
 
       - name: Upload AL2023 whisper-server artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: whisper-server-al2023-amd64
           path: |
@@ -91,7 +91,7 @@ jobs:
           sha256sum "llama-server-${GITHUB_REF_NAME}-ubuntu-amd64.tar.gz" > llama-ubuntu-checksums.txt
 
       - name: Upload Ubuntu llama-server artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: llama-server-ubuntu-amd64
           path: |
@@ -120,7 +120,7 @@ jobs:
           sha256sum "whisper-server-${GITHUB_REF_NAME}-ubuntu-amd64.tar.gz" > whisper-ubuntu-checksums.txt
 
       - name: Upload Ubuntu whisper-server artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: whisper-server-ubuntu-amd64
           path: |
@@ -132,10 +132,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -148,25 +148,25 @@ jobs:
         run: ./scripts/release.sh "${GITHUB_REF_NAME}"
 
       - name: Download AL2023 llama-server artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: llama-server-al2023-amd64
           path: dist
 
       - name: Download AL2023 whisper-server artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: whisper-server-al2023-amd64
           path: dist
 
       - name: Download Ubuntu llama-server artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: llama-server-ubuntu-amd64
           path: dist
 
       - name: Download Ubuntu whisper-server artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: whisper-server-ubuntu-amd64
           path: dist

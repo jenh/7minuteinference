@@ -389,6 +389,22 @@ detect_cuda() {
   fi
 }
 
+install_isolated_wrapper() {
+  local bin_name="$1" lib_dir="$2" conf_name="$3"
+  # Keep /opt/llama.cpp and /opt/whisper.cpp out of global ld.so.conf.d so their
+  # different libggml-*.so versions never collide at runtime.
+  if [[ -f "/etc/ld.so.conf.d/${conf_name}.conf" ]]; then
+    rm -f "/etc/ld.so.conf.d/${conf_name}.conf"
+    ldconfig
+  fi
+  rm -f "/usr/local/bin/${bin_name}"
+  cat > "/usr/local/bin/${bin_name}" <<EOF
+#!/bin/sh
+LD_LIBRARY_PATH="${lib_dir}\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" exec "${lib_dir}/${bin_name}" "\$@"
+EOF
+  chmod 0755 "/usr/local/bin/${bin_name}"
+}
+
 compile_llama_server() {
   echo "  Building llama-server from source (skipping built-in UI assets)..."
   local tmp_llama jobs mem_mb cmake_flags
@@ -418,9 +434,7 @@ compile_llama_server() {
   rm -rf /opt/llama.cpp
   mkdir -p /opt/llama.cpp
   cp -a "${tmp_llama}/build/bin/." /opt/llama.cpp/
-  echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
-  ldconfig
-  ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
+  install_isolated_wrapper llama-server /opt/llama.cpp llama-cpp
   echo "  Built and installed /usr/local/bin/llama-server."
 }
 
@@ -495,9 +509,7 @@ PY
   mkdir -p /opt/llama.cpp
   tar -xzf "${tmpdir}/${tb_name}" -C /opt/llama.cpp --strip-components=1
   chmod -R a+rX /opt/llama.cpp
-  echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
-  ldconfig
-  ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
+  install_isolated_wrapper llama-server /opt/llama.cpp llama-cpp
 
   if /usr/local/bin/llama-server --version >/dev/null 2>&1; then
     echo "  Installed pre-built ${flavor} /usr/local/bin/llama-server!"
@@ -634,18 +646,16 @@ PY
     fi
     chmod -R a+rX /opt/llama.cpp
     chmod +x /opt/llama.cpp/llama-server 2>/dev/null || true
-    echo /opt/llama.cpp > /etc/ld.so.conf.d/llama-cpp.conf
-    ldconfig
-    ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
+    install_isolated_wrapper llama-server /opt/llama.cpp llama-cpp
 
     local cuda_ok=1
     if [[ "${USE_CUDA}" == "1" ]]; then
       if [[ ! -f /opt/llama.cpp/libggml-cuda.so ]]; then
         echo "  WARNING: Pre-built CUDA archive is missing libggml-cuda.so; falling back to source build..."
         cuda_ok=0
-      elif ldd /opt/llama.cpp/libggml-cuda.so 2>&1 | grep -q "not found"; then
+      elif LD_LIBRARY_PATH="/opt/llama.cpp${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" ldd /opt/llama.cpp/libggml-cuda.so 2>&1 | grep -q "not found"; then
         echo "  WARNING: libggml-cuda.so has unresolved shared libraries (likely CUDA version mismatch):"
-        ldd /opt/llama.cpp/libggml-cuda.so 2>&1 | grep "not found" | sed 's/^/    /'
+        LD_LIBRARY_PATH="/opt/llama.cpp${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" ldd /opt/llama.cpp/libggml-cuda.so 2>&1 | grep "not found" | sed 's/^/    /'
         echo "  Falling back to compiling llama-server against local CUDA..."
         cuda_ok=0
       fi
@@ -745,9 +755,7 @@ PY
         mkdir -p /opt/whisper.cpp
         tar -xzf "${tmpdir}/${tb_name}" -C /opt/whisper.cpp --strip-components=1
         chmod -R a+rX /opt/whisper.cpp
-        echo /opt/whisper.cpp > /etc/ld.so.conf.d/whisper-cpp.conf
-        ldconfig
-        ln -sf /opt/whisper.cpp/whisper-server /usr/local/bin/whisper-server
+        install_isolated_wrapper whisper-server /opt/whisper.cpp whisper-cpp
         if /usr/local/bin/whisper-server --help >/dev/null 2>&1; then
           echo "  Installed pre-built ${flavor} /usr/local/bin/whisper-server!"
           return
@@ -780,9 +788,7 @@ PY
   rm -rf /opt/whisper.cpp
   mkdir -p /opt/whisper.cpp
   cp -a "${tmp_w}/build/bin/." /opt/whisper.cpp/
-  echo /opt/whisper.cpp > /etc/ld.so.conf.d/whisper-cpp.conf
-  ldconfig
-  ln -sf /opt/whisper.cpp/whisper-server /usr/local/bin/whisper-server
+  install_isolated_wrapper whisper-server /opt/whisper.cpp whisper-cpp
   echo "  Built and installed /usr/local/bin/whisper-server."
 }
 
