@@ -378,12 +378,16 @@ compile_llama_server() {
 }
 
 ensure_llama_server_from_7mi_release() {
-  local arch api_url meta tb_name tb_url sums_url tmpdir expected
+  local arch flavor api_url meta tb_name tb_url sums_url tmpdir expected
   case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
     *) return 1 ;;
   esac
-  if [[ "${PKG_MGR}" != "dnf" ]]; then
+  if [[ "${PKG_MGR}" == "dnf" ]]; then
+    flavor="al2023"
+  elif [[ "${PKG_MGR}" == "apt" ]]; then
+    flavor="ubuntu"
+  else
     return 1
   fi
 
@@ -393,10 +397,10 @@ ensure_llama_server_from_7mi_release() {
     api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/tags/${SEVENMI_VERSION}"
   fi
 
-  echo "  Checking ${SEVENMI_REPO} Releases for pre-built AL2023 llama-server (${arch})..."
-  if ! meta="$(python3 - "${api_url}" "${arch}" <<'PY'
+  echo "  Checking ${SEVENMI_REPO} Releases for pre-built ${flavor} llama-server (${arch})..."
+  if ! meta="$(python3 - "${api_url}" "${flavor}" "${arch}" <<'PY'
 import json, os, sys, urllib.request
-api_url, arch = sys.argv[1], sys.argv[2]
+api_url, flavor, arch = sys.argv[1], sys.argv[2], sys.argv[3]
 headers = {"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"}
 tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
 if tok:
@@ -404,7 +408,7 @@ if tok:
 req = urllib.request.Request(api_url, headers=headers)
 with urllib.request.urlopen(req, timeout=20) as resp:
     rel = json.load(resp)
-suffix = f"-al2023-{arch}.tar.gz"
+suffix = f"-{flavor}-{arch}.tar.gz"
 tb_name = tb_url = sums_url = ""
 for a in rel.get("assets", []):
     name = a.get("name", "")
@@ -449,7 +453,7 @@ PY
   ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
 
   if /usr/local/bin/llama-server --version >/dev/null 2>&1; then
-    echo "  Installed pre-built AL2023 /usr/local/bin/llama-server!"
+    echo "  Installed pre-built ${flavor} /usr/local/bin/llama-server!"
     return 0
   fi
   rm -f /usr/local/bin/llama-server
@@ -482,22 +486,25 @@ ensure_llama_server() {
 import json, sys, urllib.request
 arch = sys.argv[1]
 req = urllib.request.Request(
-    "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest",
+    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10",
     headers={"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"},
 )
 with urllib.request.urlopen(req, timeout=30) as resp:
-    rel = json.load(resp)
-assets = rel.get("assets", [])
+    releases = json.load(resp)
 skip_tags = ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip")
-for ext in (".tar.gz", ".zip"):
-    target = f"-bin-ubuntu-{arch}{ext}"
-    for asset in assets:
-        name = asset.get("name", "")
-        if name.startswith("llama-") and name.endswith(target) and not any(tag in name.lower() for tag in skip_tags):
-            print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
-            sys.exit(0)
-cands = [a.get("name", "") for a in assets if "ubuntu" in a.get("name", "").lower()][:10]
-print(f"  Candidate ubuntu assets in {rel.get('tag_name', '?')}: {cands}", file=sys.stderr)
+# Scan the newest 10 releases because releases/latest can briefly lack pre-built binary assets.
+for rel in releases:
+    assets = rel.get("assets", [])
+    for ext in (".tar.gz", ".zip"):
+        target = f"-bin-ubuntu-{arch}{ext}"
+        for asset in assets:
+            name = asset.get("name", "")
+            if name.startswith("llama-") and name.endswith(target) and not any(tag in name.lower() for tag in skip_tags):
+                print(asset.get("browser_download_url", ""), asset.get("digest") or "", name)
+                sys.exit(0)
+latest = releases[0] if releases else {}
+cands = [a.get("name", "") for a in latest.get("assets", []) if "ubuntu" in a.get("name", "").lower()][:10]
+print(f"  Candidate ubuntu assets in {latest.get('tag_name', '?')}: {cands}", file=sys.stderr)
 sys.exit(1)
 PY
 )"; then
@@ -572,22 +579,29 @@ ensure_whisper_server() {
     return
   fi
 
-  local arch api_url meta tb_name tb_url sums_url tmpdir expected
+  local arch flavor api_url meta tb_name tb_url sums_url tmpdir expected
   case "$(uname -m)" in
     x86_64|amd64) arch="amd64" ;;
     *) arch="" ;;
   esac
+  if [[ "${PKG_MGR}" == "dnf" ]]; then
+    flavor="al2023"
+  elif [[ "${PKG_MGR}" == "apt" ]]; then
+    flavor="ubuntu"
+  else
+    flavor=""
+  fi
 
-  if [[ "${PKG_MGR}" == "dnf" && -n "${arch}" ]]; then
+  if [[ -n "${flavor}" && -n "${arch}" ]]; then
     if [[ "${SEVENMI_VERSION}" == "latest" ]]; then
       api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/latest"
     else
       api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/tags/${SEVENMI_VERSION}"
     fi
-    echo "  Checking ${SEVENMI_REPO} Releases for pre-built AL2023 whisper-server (${arch})..."
-    if meta="$(python3 - "${api_url}" "${arch}" <<'PY'
+    echo "  Checking ${SEVENMI_REPO} Releases for pre-built ${flavor} whisper-server (${arch})..."
+    if meta="$(python3 - "${api_url}" "${flavor}" "${arch}" <<'PY'
 import json, os, sys, urllib.request
-api_url, arch = sys.argv[1], sys.argv[2]
+api_url, flavor, arch = sys.argv[1], sys.argv[2], sys.argv[3]
 headers = {"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"}
 tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
 if tok:
@@ -595,7 +609,7 @@ if tok:
 req = urllib.request.Request(api_url, headers=headers)
 with urllib.request.urlopen(req, timeout=20) as resp:
     rel = json.load(resp)
-suffix = f"-al2023-{arch}.tar.gz"
+suffix = f"-{flavor}-{arch}.tar.gz"
 tb_name = tb_url = sums_url = ""
 for a in rel.get("assets", []):
     name = a.get("name", "")
@@ -630,7 +644,7 @@ PY
         ldconfig
         ln -sf /opt/whisper.cpp/whisper-server /usr/local/bin/whisper-server
         if /usr/local/bin/whisper-server --help >/dev/null 2>&1; then
-          echo "  Installed pre-built AL2023 /usr/local/bin/whisper-server!"
+          echo "  Installed pre-built ${flavor} /usr/local/bin/whisper-server!"
           return
         fi
         rm -f /usr/local/bin/whisper-server

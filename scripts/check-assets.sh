@@ -131,22 +131,28 @@ except Exception as e:
     print(f"[fail] {msg}")
     failures.append(msg)
 
-# 3. ggml-org/llama.cpp
+# 3. ggml-org/llama.cpp (scan newest 10 releases because latest can briefly omit pre-built assets)
 try:
-    rel = fetch_json("https://api.github.com/repos/ggml-org/llama.cpp/releases/latest")
-    assets = [a.get("name", "") for a in rel.get("assets", [])]
-    matches = [
-        n
-        for n in assets
-        if n.startswith("llama-")
-        and (n.endswith("-bin-ubuntu-x64.tar.gz") or n.endswith("-bin-ubuntu-x64.zip"))
-        and not any(tag in n.lower() for tag in ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip"))
-    ]
-    if matches:
-        print(f"[ok]   llama.cpp {rel.get('tag_name')} CPU x64: {matches[0]}")
+    releases = fetch_json("https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10")
+    found_msg = ""
+    for rel in releases:
+        assets = [a.get("name", "") for a in rel.get("assets", [])]
+        matches = [
+            n
+            for n in assets
+            if n.startswith("llama-")
+            and (n.endswith("-bin-ubuntu-x64.tar.gz") or n.endswith("-bin-ubuntu-x64.zip"))
+            and not any(tag in n.lower() for tag in ("vulkan", "cuda", "rocm", "openvino", "sycl", "kompute", "musa", "hip"))
+        ]
+        if matches:
+            found_msg = f"llama.cpp {rel.get('tag_name')} CPU x64: {matches[0]}"
+            break
+    if found_msg:
+        print(f"[ok]   {found_msg}")
     else:
-        cands = [n for n in assets if "ubuntu" in n.lower()][:10]
-        msg = f"llama.cpp missing plain CPU *-bin-ubuntu-x64.(tar.gz|zip) asset (ubuntu candidates: {cands})"
+        latest = releases[0] if releases else {}
+        cands = [a.get("name", "") for a in latest.get("assets", []) if "ubuntu" in a.get("name", "").lower()][:10]
+        msg = f"llama.cpp missing plain CPU *-bin-ubuntu-x64.(tar.gz|zip) in newest 10 releases (latest candidates: {cands})"
         print(f"[fail] {msg}")
         failures.append(msg)
 except Exception as e:

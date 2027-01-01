@@ -68,8 +68,67 @@ jobs:
             whisper-server-*-al2023-amd64.tar.gz
             whisper-al2023-checksums.txt
 
+  build-llama-server-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ca-certificates git tar gzip libssl-dev pkg-config build-essential cmake
+
+      - name: Build portable llama-server for Ubuntu/Debian (x86_64)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          cmake -S /tmp/llama.cpp -B /tmp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DLLAMA_OPENSSL=ON \
+            -DLLAMA_BUILD_UI=OFF
+          cmake --build /tmp/build --config Release --target llama-server -j "$(nproc)"
+          mkdir -p dist-llama-u/llama-server-ubuntu-x64
+          cp -a /tmp/build/bin/. dist-llama-u/llama-server-ubuntu-x64/
+          tar -C dist-llama-u -czf "llama-server-${GITHUB_REF_NAME}-ubuntu-amd64.tar.gz" llama-server-ubuntu-x64
+          sha256sum "llama-server-${GITHUB_REF_NAME}-ubuntu-amd64.tar.gz" > llama-ubuntu-checksums.txt
+
+      - name: Upload Ubuntu llama-server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-server-ubuntu-amd64
+          path: |
+            llama-server-*-ubuntu-amd64.tar.gz
+            llama-ubuntu-checksums.txt
+
+  build-whisper-server-ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ca-certificates git tar gzip build-essential cmake
+
+      - name: Build portable whisper-server for Ubuntu/Debian (x86_64)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /tmp/whisper.cpp
+          cmake -S /tmp/whisper.cpp -B /tmp/wbuild \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DWHISPER_BUILD_SERVER=ON
+          cmake --build /tmp/wbuild --config Release --target whisper-server -j "$(nproc)"
+          mkdir -p dist-whisper-u/whisper-server-ubuntu-x64
+          cp -a /tmp/wbuild/bin/. dist-whisper-u/whisper-server-ubuntu-x64/
+          tar -C dist-whisper-u -czf "whisper-server-${GITHUB_REF_NAME}-ubuntu-amd64.tar.gz" whisper-server-ubuntu-x64
+          sha256sum "whisper-server-${GITHUB_REF_NAME}-ubuntu-amd64.tar.gz" > whisper-ubuntu-checksums.txt
+
+      - name: Upload Ubuntu whisper-server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-server-ubuntu-amd64
+          path: |
+            whisper-server-*-ubuntu-amd64.tar.gz
+            whisper-ubuntu-checksums.txt
+
   release:
-    needs: [build-llama-server-al2023, build-whisper-server-al2023]
+    needs: [build-llama-server-al2023, build-whisper-server-al2023, build-llama-server-ubuntu, build-whisper-server-ubuntu]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -100,11 +159,25 @@ jobs:
           name: whisper-server-al2023-amd64
           path: dist
 
+      - name: Download Ubuntu llama-server artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: llama-server-ubuntu-amd64
+          path: dist
+
+      - name: Download Ubuntu whisper-server artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: whisper-server-ubuntu-amd64
+          path: dist
+
       - name: Combine checksums
         run: |
           cat dist/llama-al2023-checksums.txt >> dist/checksums.txt
           cat dist/whisper-al2023-checksums.txt >> dist/checksums.txt
-          rm -f dist/llama-al2023-checksums.txt dist/whisper-al2023-checksums.txt
+          cat dist/llama-ubuntu-checksums.txt >> dist/checksums.txt
+          cat dist/whisper-ubuntu-checksums.txt >> dist/checksums.txt
+          rm -f dist/*-checksums.txt
 
       - name: Publish GitHub Release
         env:
