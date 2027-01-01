@@ -68,7 +68,7 @@ sudo chmod 0640 /etc/7mi/env /etc/7mi/7mi.json /etc/7mi/llama-swap.yaml
 
 # Mint a friend/app key (save the printed token once!)
 sudo -u sevenmi 7mi keys add --keys /etc/7mi/keys.json --label my-laptop --rate-per-min 60 --tool-approval ask
-sudo chmod 0640 /etc/7mi/keys.json
+sudo chmod 0600 /etc/7mi/keys.json
 ```
 
 ---

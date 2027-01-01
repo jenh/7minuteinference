@@ -13,6 +13,8 @@ set -euo pipefail
 #   --allow-unverified       Allow pulling profile artifacts without a pinned sha256
 #   --build-llama-cpp        Compile llama-server from source instead of downloading a release binary
 #   --skip-models            Skip downloading models during bootstrap
+#   --with-voice             Install whisper-server (STT) and piper (TTS via OHF piper-tts venv)
+#   --search-provider <name> Configure web search approval gate: searxng or brave
 #   --version <tag>          GitHub Release tag for pre-built 7mi binaries (default: latest)
 #   --build-from-source      Force building Go binaries from source even if pre-built in /usr/local/bin
 #   --swap-gb <N>            Create /swapfile of N GB on hosts <=8 GB RAM if none exists (default: 2; 0 disables)
@@ -24,6 +26,8 @@ KEY_LABEL="${KEY_LABEL:-owner}"
 ALLOW_UNVERIFIED="${ALLOW_UNVERIFIED:-0}"
 BUILD_LLAMA_CPP="${BUILD_LLAMA_CPP:-0}"
 SKIP_MODELS="${SKIP_MODELS:-0}"
+WITH_VOICE="${WITH_VOICE:-0}"
+SEARCH_PROVIDER="${SEARCH_PROVIDER:-}"
 SEVENMI_VERSION="${SEVENMI_VERSION:-latest}"
 SEVENMI_REPO="${SEVENMI_REPO:-jenh/7minuteinference}"
 BUILD_FROM_SOURCE="${BUILD_FROM_SOURCE:-0}"
@@ -42,6 +46,8 @@ while [[ $# -gt 0 ]]; do
     --allow-unverified) ALLOW_UNVERIFIED="1"; shift ;;
     --build-llama-cpp) BUILD_LLAMA_CPP="1"; shift ;;
     --skip-models) SKIP_MODELS="1"; shift ;;
+    --with-voice) WITH_VOICE="1"; shift ;;
+    --search-provider) SEARCH_PROVIDER="$2"; shift 2 ;;
     --version) SEVENMI_VERSION="$2"; shift 2 ;;
     --build-from-source) BUILD_FROM_SOURCE="1"; shift ;;
     --swap-gb) SWAP_SIZE_GB="$2"; shift 2 ;;
@@ -531,12 +537,125 @@ else
   install -m 0755 "${INSTALL_DIR}/bin/7mi" "${INSTALL_DIR}/bin/7mi-gate" "${INSTALL_DIR}/bin/7mi-piper-shim" /usr/local/bin/
 fi
 
+ensure_whisper_server() {
+  if command -v whisper-server >/dev/null 2>&1; then
+    echo "  whisper-server already installed ($(command -v whisper-server))."
+    return
+  fi
+
+  local arch api_url meta tb_name tb_url sums_url tmpdir expected
+  case "$(uname -m)" in
+    x86_64|amd64) arch="amd64" ;;
+    *) arch="" ;;
+  esac
+
+  if [[ "${PKG_MGR}" == "dnf" && -n "${arch}" ]]; then
+    if [[ "${SEVENMI_VERSION}" == "latest" ]]; then
+      api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/latest"
+    else
+      api_url="https://api.github.com/repos/${SEVENMI_REPO}/releases/tags/${SEVENMI_VERSION}"
+    fi
+    echo "  Checking ${SEVENMI_REPO} Releases for pre-built AL2023 whisper-server (${arch})..."
+    if meta="$(python3 - "${api_url}" "${arch}" <<'PY'
+import json, os, sys, urllib.request
+api_url, arch = sys.argv[1], sys.argv[2]
+headers = {"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"}
+tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+if tok:
+    headers["Authorization"] = f"Bearer {tok}"
+req = urllib.request.Request(api_url, headers=headers)
+with urllib.request.urlopen(req, timeout=20) as resp:
+    rel = json.load(resp)
+suffix = f"-al2023-{arch}.tar.gz"
+tb_name = tb_url = sums_url = ""
+for a in rel.get("assets", []):
+    name = a.get("name", "")
+    url = a.get("url", "") or a.get("browser_download_url", "")
+    if name.startswith("whisper-server-") and name.endswith(suffix):
+        tb_name, tb_url = name, url
+    elif name == "checksums.txt":
+        sums_url = url
+if not tb_url or not sums_url:
+    sys.exit(1)
+print(f"{tb_name} {tb_url} {sums_url}")
+PY
+    )"; then
+      read -r tb_name tb_url sums_url <<< "${meta}"
+      tmpdir="$(mktemp -d -p /var/tmp)"
+      trap 'rm -rf "${tmpdir:-}"; trap - RETURN' RETURN
+      local curl_auth=()
+      local tok="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+      if [[ -n "${tok}" ]]; then
+        curl_auth=(-H "Authorization: Bearer ${tok}")
+      fi
+      curl -fsSL "${curl_auth[@]}" -H "Accept: application/octet-stream" "${tb_url}" -o "${tmpdir}/${tb_name}"
+      curl -fsSL "${curl_auth[@]}" -H "Accept: application/octet-stream" "${sums_url}" -o "${tmpdir}/checksums.txt"
+      expected="$(awk -v name="${tb_name}" '$2 == name || $2 == "./" name {print $1; exit}' "${tmpdir}/checksums.txt")"
+      if [[ "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
+        printf '%s  %s\n' "${expected}" "${tmpdir}/${tb_name}" | sha256sum -c -
+        rm -rf /opt/whisper.cpp
+        mkdir -p /opt/whisper.cpp
+        tar -xzf "${tmpdir}/${tb_name}" -C /opt/whisper.cpp --strip-components=1
+        chmod -R a+rX /opt/whisper.cpp
+        echo /opt/whisper.cpp > /etc/ld.so.conf.d/whisper-cpp.conf
+        ldconfig
+        ln -sf /opt/whisper.cpp/whisper-server /usr/local/bin/whisper-server
+        if /usr/local/bin/whisper-server --help >/dev/null 2>&1; then
+          echo "  Installed pre-built AL2023 /usr/local/bin/whisper-server!"
+          return
+        fi
+        rm -f /usr/local/bin/whisper-server
+        rm -rf /opt/whisper.cpp
+      fi
+    fi
+  fi
+
+  # Fallback: compile whisper-server from source in /var/tmp (disk-backed).
+  echo "  Building whisper-server from source..."
+  local tmp_w jobs mem_mb
+  jobs="$(nproc)"
+  mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)"
+  if [[ "${mem_mb}" -le 4096 ]]; then
+    jobs=1
+    echo "  Host has ${mem_mb} MB RAM; using -j 1 to avoid OOM."
+  fi
+  tmp_w="$(mktemp -d -p /var/tmp)"
+  trap 'rm -rf "${tmp_w:-}"; trap - RETURN' RETURN
+  git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git "${tmp_w}/whisper.cpp"
+  cmake -S "${tmp_w}/whisper.cpp" -B "${tmp_w}/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=ON
+  cmake --build "${tmp_w}/build" --config Release --target whisper-server -j "${jobs}"
+  rm -rf /opt/whisper.cpp
+  mkdir -p /opt/whisper.cpp
+  cp -a "${tmp_w}/build/bin/." /opt/whisper.cpp/
+  echo /opt/whisper.cpp > /etc/ld.so.conf.d/whisper-cpp.conf
+  ldconfig
+  ln -sf /opt/whisper.cpp/whisper-server /usr/local/bin/whisper-server
+  echo "  Built and installed /usr/local/bin/whisper-server."
+}
+
+ensure_piper() {
+  if command -v piper >/dev/null 2>&1; then
+    echo "  piper already installed ($(command -v piper))."
+    return
+  fi
+  echo "  Installing OHF piper-tts into /opt/piper virtualenv..."
+  python3 -m venv /opt/piper
+  /opt/piper/bin/pip install --quiet --upgrade pip piper-tts
+  ln -sf /opt/piper/bin/piper /usr/local/bin/piper
+  echo "  Installed /usr/local/bin/piper."
+}
+
 ensure_llama_swap
 ensure_llama_server
+if [[ "${WITH_VOICE}" == "1" ]]; then
+  ensure_whisper_server
+  ensure_piper
+fi
 
 # Relabel binaries on SELinux-enforcing systems (CentOS/RHEL/Rocky).
 if command -v restorecon >/dev/null 2>&1; then
   restorecon -FR /opt/llama.cpp 2>/dev/null || true
+  restorecon -FR /opt/whisper.cpp 2>/dev/null || true
   restorecon -F /usr/local/bin/7mi /usr/local/bin/7mi-gate /usr/local/bin/7mi-piper-shim || true
   for b in llama-server llama-swap whisper-server piper; do
     if [[ -f "/usr/local/bin/${b}" ]]; then
@@ -559,6 +678,35 @@ with open(path, "w", encoding="utf-8") as f:
     json.dump(cfg, f, indent=2)
     f.write("\n")
 PY
+fi
+if [[ -n "${SEARCH_PROVIDER}" ]]; then
+  case "${SEARCH_PROVIDER}" in
+    searxng|brave)
+      python3 - "${CONFIG_DIR}/7mi.json" "${SEARCH_PROVIDER}" <<'PY'
+import json, sys
+path, provider = sys.argv[1], sys.argv[2]
+with open(path, "r", encoding="utf-8") as f:
+    cfg = json.load(f)
+tools = cfg.setdefault("tools", {})
+tools.setdefault("toolApproval", "ask")
+tools.setdefault("approvalTTLSeconds", 120)
+tools.setdefault("maxSearchResults", 5)
+tools["searchProvider"] = provider
+if provider == "searxng":
+    tools["searxngURL"] = "http://127.0.0.1:8888"
+elif provider == "brave":
+    tools["braveAPIKeyEnv"] = "SEVENMI_BRAVE_API_KEY"
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+PY
+      echo "  Enabled tool-approval search provider: ${SEARCH_PROVIDER} (toolApproval=ask)"
+      ;;
+    *)
+      echo "Invalid --search-provider '${SEARCH_PROVIDER}' (valid: searxng, brave)" >&2
+      exit 1
+      ;;
+  esac
 fi
 chown root:sevenmi "${CONFIG_DIR}/7mi.json"
 chmod 0640 "${CONFIG_DIR}/7mi.json"
@@ -587,9 +735,26 @@ if [[ ! -f "${CONFIG_DIR}/keys.json" ]]; then
     --rate-per-min 60 \
     --tool-approval ask > "${FIRST_KEY_FILE}"
   chown sevenmi:sevenmi "${CONFIG_DIR}/keys.json"
-  chmod 0640 "${CONFIG_DIR}/keys.json"
+  chmod 0600 "${CONFIG_DIR}/keys.json"
   chmod 0600 "${FIRST_KEY_FILE}"
   echo "  Minted initial API key (saved root-only at ${FIRST_KEY_FILE} — copy and delete after saving!)."
+else
+  # Keep keys.json strictly 0600 (7mi-gate runs as sevenmi and warns on looser modes).
+  chown sevenmi:sevenmi "${CONFIG_DIR}/keys.json"
+  chmod 0600 "${CONFIG_DIR}/keys.json"
+fi
+
+if [[ "${SEARCH_PROVIDER}" == "brave" ]] && ! grep -q '^SEVENMI_BRAVE_API_KEY=' "${CONFIG_DIR}/env"; then
+  echo '# SEVENMI_BRAVE_API_KEY=REPLACE_WITH_YOUR_BRAVE_KEY' >> "${CONFIG_DIR}/env"
+  echo "  Added commented SEVENMI_BRAVE_API_KEY placeholder to ${CONFIG_DIR}/env."
+fi
+if [[ "${SEARCH_PROVIDER}" == "searxng" ]]; then
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    "${INSTALL_DIR}/scripts/searxng-up.sh" || echo "  WARNING: SearXNG failed to start; run ./scripts/searxng-up.sh manually."
+  else
+    echo "  NOTE: SearXNG configured in 7mi.json, but Docker is not installed/running yet."
+    echo "  Install Docker Engine, then run: sudo ${INSTALL_DIR}/scripts/searxng-up.sh"
+  fi
 fi
 
 # --- 6. Pull models ---

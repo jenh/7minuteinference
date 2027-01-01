@@ -39,8 +39,37 @@ jobs:
             llama-server-*-al2023-amd64.tar.gz
             llama-al2023-checksums.txt
 
+  build-whisper-server-al2023:
+    runs-on: ubuntu-latest
+    container: amazonlinux:2023
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y -q ca-certificates git tar gzip gcc gcc-c++ make cmake
+
+      - name: Build portable whisper-server for Amazon Linux 2023 (x86_64)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /tmp/whisper.cpp
+          cmake -S /tmp/whisper.cpp -B /tmp/wbuild \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DWHISPER_BUILD_SERVER=ON
+          cmake --build /tmp/wbuild --config Release --target whisper-server -j "$(nproc)"
+          mkdir -p dist-whisper/whisper-server-al2023-x64
+          cp -a /tmp/wbuild/bin/. dist-whisper/whisper-server-al2023-x64/
+          tar -C dist-whisper -czf "whisper-server-${GITHUB_REF_NAME}-al2023-amd64.tar.gz" whisper-server-al2023-x64
+          sha256sum "whisper-server-${GITHUB_REF_NAME}-al2023-amd64.tar.gz" > whisper-al2023-checksums.txt
+
+      - name: Upload AL2023 whisper-server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-server-al2023-amd64
+          path: |
+            whisper-server-*-al2023-amd64.tar.gz
+            whisper-al2023-checksums.txt
+
   release:
-    needs: build-llama-server-al2023
+    needs: [build-llama-server-al2023, build-whisper-server-al2023]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -65,10 +94,17 @@ jobs:
           name: llama-server-al2023-amd64
           path: dist
 
+      - name: Download AL2023 whisper-server artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: whisper-server-al2023-amd64
+          path: dist
+
       - name: Combine checksums
         run: |
           cat dist/llama-al2023-checksums.txt >> dist/checksums.txt
-          rm -f dist/llama-al2023-checksums.txt
+          cat dist/whisper-al2023-checksums.txt >> dist/checksums.txt
+          rm -f dist/llama-al2023-checksums.txt dist/whisper-al2023-checksums.txt
 
       - name: Publish GitHub Release
         env:
