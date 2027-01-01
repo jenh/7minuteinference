@@ -14,6 +14,7 @@ Tracking all third-party tools, runtimes, models, and assets used or referenced 
 - **[moeshift](https://github.com/davide-troiani/moeshift)** — Reference notes on Flash Attention + Q8_0 KV cache settings for staying under the 5.3 GB Metal GPU limit on 8 GB M1 Macs (`docs/m1-8gb-models.md`).
 - **[Unsloth Dynamic GGUF Quants](https://unsloth.ai/)** — Referenced in `docs/m1-8gb-models.md` for `UD-*` quantization recommendations.
 - **[SearXNG](https://github.com/searxng/searxng)** — Self-hosted metasearch engine supported via `internal/tools` (`searchProvider: "searxng"`).
+- **[Docker Engine & Docker Compose](https://github.com/docker/compose)** — Optional container runtime and Compose v2 CLI plugin installed by `build-inference.sh` to run the loopback-only SearXNG sidecar.
 - **[Brave Search API](https://brave.com/search/api/)** — Optional web search backend supported via `internal/tools` (`searchProvider: "brave"`).
 
 ## Inspiration & Lineage

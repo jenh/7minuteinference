@@ -14,7 +14,7 @@ set -euo pipefail
 #   --build-llama-cpp        Compile llama-server from source instead of downloading a release binary
 #   --skip-models            Skip downloading models during bootstrap
 #   --with-voice             Install whisper-server (STT) and piper (TTS via OHF piper-tts venv)
-#   --search-provider <name> Configure web search approval gate: searxng or brave
+#   --search-provider <name> Configure web search approval gate: searxng (default, free), brave, or none
 #   --version <tag>          GitHub Release tag for pre-built 7mi binaries (default: latest)
 #   --build-from-source      Force building Go binaries from source even if pre-built in /usr/local/bin
 #   --swap-gb <N>            Create /swapfile of N GB on hosts <=8 GB RAM if none exists (default: 2; 0 disables)
@@ -27,7 +27,7 @@ ALLOW_UNVERIFIED="${ALLOW_UNVERIFIED:-0}"
 BUILD_LLAMA_CPP="${BUILD_LLAMA_CPP:-0}"
 SKIP_MODELS="${SKIP_MODELS:-0}"
 WITH_VOICE="${WITH_VOICE:-0}"
-SEARCH_PROVIDER="${SEARCH_PROVIDER:-}"
+SEARCH_PROVIDER="${SEARCH_PROVIDER:-searxng}"
 SEVENMI_VERSION="${SEVENMI_VERSION:-latest}"
 SEVENMI_REPO="${SEVENMI_REPO:-jenh/7minuteinference}"
 BUILD_FROM_SOURCE="${BUILD_FROM_SOURCE:-0}"
@@ -679,7 +679,53 @@ with open(path, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
 fi
-if [[ -n "${SEARCH_PROVIDER}" ]]; then
+ensure_docker() {
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "  Installing Docker from distro packages (${PKG_MGR})..."
+    if [[ "${PKG_MGR}" == "apt" ]]; then
+      apt-get install -y -qq docker.io docker-compose-v2
+    else
+      dnf install -y -q docker
+    fi
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now docker
+  fi
+  if ! docker compose version >/dev/null 2>&1; then
+    echo "  Docker Compose v2 plugin missing; installing from GitHub Releases..."
+    local arch meta url digest plugin_dir="/usr/local/lib/docker/cli-plugins"
+    case "$(uname -m)" in
+      x86_64|amd64) arch="x86_64" ;;
+      aarch64|arm64) arch="aarch64" ;;
+      *) echo "  Unsupported arch for docker-compose plugin: $(uname -m)" >&2; return 1 ;;
+    esac
+    meta="$(python3 - "${arch}" <<'PY'
+import json, sys, urllib.request
+arch = sys.argv[1]
+target = f"docker-compose-linux-{arch}"
+req = urllib.request.Request(
+    "https://api.github.com/repos/docker/compose/releases/latest",
+    headers={"Accept": "application/vnd.github+json", "User-Agent": "7minuteinference-installer"},
+)
+with urllib.request.urlopen(req, timeout=30) as resp:
+    rel = json.load(resp)
+for a in rel.get("assets", []):
+    if a.get("name") == target:
+        print(a.get("browser_download_url", ""), a.get("digest") or "")
+        sys.exit(0)
+sys.exit(f"missing asset {target}")
+PY
+)"
+    read -r url digest <<< "${meta}"
+    mkdir -p "${plugin_dir}"
+    curl -fsSL "${url}" -o "${plugin_dir}/docker-compose"
+    verify_github_digest "${plugin_dir}/docker-compose" "${digest}"
+    chmod 0755 "${plugin_dir}/docker-compose"
+    echo "  Installed Docker Compose v2 plugin."
+  fi
+}
+
+if [[ -n "${SEARCH_PROVIDER}" && "${SEARCH_PROVIDER}" != "none" ]]; then
   case "${SEARCH_PROVIDER}" in
     searxng|brave)
       python3 - "${CONFIG_DIR}/7mi.json" "${SEARCH_PROVIDER}" <<'PY'
@@ -703,7 +749,7 @@ PY
       echo "  Enabled tool-approval search provider: ${SEARCH_PROVIDER} (toolApproval=ask)"
       ;;
     *)
-      echo "Invalid --search-provider '${SEARCH_PROVIDER}' (valid: searxng, brave)" >&2
+      echo "Invalid --search-provider '${SEARCH_PROVIDER}' (valid: searxng, brave, none)" >&2
       exit 1
       ;;
   esac
@@ -749,12 +795,8 @@ if [[ "${SEARCH_PROVIDER}" == "brave" ]] && ! grep -q '^SEVENMI_BRAVE_API_KEY=' 
   echo "  Added commented SEVENMI_BRAVE_API_KEY placeholder to ${CONFIG_DIR}/env."
 fi
 if [[ "${SEARCH_PROVIDER}" == "searxng" ]]; then
-  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-    "${INSTALL_DIR}/scripts/searxng-up.sh" || echo "  WARNING: SearXNG failed to start; run ./scripts/searxng-up.sh manually."
-  else
-    echo "  NOTE: SearXNG configured in 7mi.json, but Docker is not installed/running yet."
-    echo "  Install Docker Engine, then run: sudo ${INSTALL_DIR}/scripts/searxng-up.sh"
-  fi
+  ensure_docker
+  "${INSTALL_DIR}/scripts/searxng-up.sh" || echo "  WARNING: SearXNG failed to start; run sudo ${INSTALL_DIR}/scripts/searxng-up.sh manually."
 fi
 
 # --- 6. Pull models ---
