@@ -21,6 +21,7 @@ Early build phase—M1 through M4 are in place. See [ARCHITECTURE.md](ARCHITECTU
 
 ## Guides & Documentation (`/docs`)
 
+- **Using your server (`curl`, Python, remote apps like `ats-tts-resume` & `eoat`):** [docs/using-your-server.md](docs/using-your-server.md)
 - **24 GB MacBook (auto-run via `launchd`, $0/mo):** [docs/deploy-macos.md](docs/deploy-macos.md)
 - **Any Linux VPS (Lightsail / DigitalOcean / Mythic Beasts / Hetzner):** [docs/deploy-vps.md](docs/deploy-vps.md) · [docs/deploy-linux.md](docs/deploy-linux.md)
 - **Private web search (SearXNG sidecar):** [docs/deploy-searxng.md](docs/deploy-searxng.md)
