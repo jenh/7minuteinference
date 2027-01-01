@@ -135,3 +135,39 @@ func TestAWSSpotDriverLifecycleAndBudgetEnforcement(t *testing.T) {
 		t.Fatalf("budget-blocked Up() must not call EC2")
 	}
 }
+
+func TestAWSSpotDriverSyncBudgetClosesStaleSession(t *testing.T) {
+	t0 := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	ec2 := &fakeEC2{}
+	spotCfg := DefaultAWSSpotConfig()
+	spotCfg.ModelBucket = "my-7mi-models"
+	spotCfg.LaunchTemplateID = "lt-0123456789abcdef0"
+	spotCfg.BudgetStatePath = filepath.Join(t.TempDir(), "aws-budget.json")
+
+	budget := config.BudgetConfig{IdleStopMinutes: 15, MaxDailyAwakeHours: 4, MaxMonthlyAwakeHours: 40}
+	drv, err := NewAWSSpotDriver(spotCfg, budget, ec2)
+	if err != nil {
+		t.Fatalf("NewAWSSpotDriver() error: %v", err)
+	}
+	drv.now = func() time.Time { return t0 }
+
+	if err := drv.Up(context.Background()); err != nil {
+		t.Fatalf("Up() error: %v", err)
+	}
+
+	// Simulate worker self-terminating or Spot reclamation externally.
+	ec2.workers = nil
+	drv.now = func() time.Time { return t0.Add(30 * time.Minute) }
+
+	st, closed, err := drv.SyncBudget(context.Background())
+	if err != nil {
+		t.Fatalf("SyncBudget() error: %v", err)
+	}
+	if !closed || st.LastStartedAt != nil {
+		t.Fatalf("expected stale session closed, got closed=%t state=%+v", closed, st)
+	}
+	daily, _ := st.EffectiveUsage(t0.Add(30 * time.Minute))
+	if daily < 0.49 || daily > 0.51 {
+		t.Fatalf("expected ~0.50h recorded, got %.2fh", daily)
+	}
+}

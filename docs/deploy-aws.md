@@ -44,7 +44,9 @@ Always confirm zero lingering workers after testing:
 # Should report: state=stopped (no active 7mi-role=worker)
 ```
 
-## Notes & Next Polish
-- **Idle self-termination hook:** [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh) uses IMDSv2 and expects `/run/7mi/last-activity` (epoch timestamp) — next small follow-up is having `7mi-gate` optionally flush `LastActivity()` to a stamp file every 30s so idle reaping is 100% automatic on EC2!
+## Notes & Ready Features
+- **Idle self-termination (wired!):** `7mi-gate` now accepts `--activity-file /run/7mi/last-activity` (enabled in `deploy/systemd/7mi-gate.service` with `RuntimeDirectory=7mi`), and [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh) initializes the stamp at boot and installs `7mi-idle-reap.timer` (runs every minute via IMDSv2) so even an unused booted worker terminates cleanly after `IDLE_STOP_MINUTES`.
+- **Runtime secrets via SSM (wired!):** Set `SSM_CONFIG_PREFIX=/7mi` in `user-data.sh` (Store `env` and `keys.json` as `SecureString` parameters — never bake secrets into your AMI!). Worker IAM policy scopes `ssm:GetParameter` strictly to `parameter/7mi/*`.
+- **EC2 budget reconciliation (wired!):** `7mi aws budget` syncs against live EC2 state and closes stale local sessions if a worker self-terminated or AWS reclaimed Spot.
 - **Optional Lambda wake trigger:** Plugs directly in front of the same `LaunchTemplateId` + `7mi-role=worker` contract once live `aws up/down` is verified.
 - **Cost estimates** (`$0.50/hr` default in `aws-spot.json`) are planning estimates only — check live AWS Spot pricing for your region/AZ.

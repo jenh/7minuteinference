@@ -172,6 +172,13 @@ func cmdAWSBudget(args []string) error {
 		if spot.EstimatedHourlyUSD > 0 {
 			hourly = spot.EstimatedHourlyUSD
 		}
+		if drv, dErr := driver.NewAWSSpotDriver(spot, cfg.Budget, nil); dErr == nil {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			if _, closed, sErr := drv.SyncBudget(ctx); sErr == nil && closed {
+				fmt.Println("Note: closed stale active session (no running worker found in EC2).")
+			}
+			stop()
+		}
 	}
 	now := time.Now().UTC()
 	st, err := driver.LoadBudgetState(statePath, now)

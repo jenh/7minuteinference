@@ -8,7 +8,9 @@ Type=simple
 User=sevenmi
 Group=sevenmi
 EnvironmentFile=/etc/7mi/env
-ExecStart=/usr/local/bin/7mi-gate --config /etc/7mi/7mi.json --keys /etc/7mi/keys.json
+RuntimeDirectory=7mi
+RuntimeDirectoryMode=0750
+ExecStart=/usr/local/bin/7mi-gate --config /etc/7mi/7mi.json --keys /etc/7mi/keys.json --activity-file /run/7mi/last-activity
 Restart=on-failure
 RestartSec=5
 

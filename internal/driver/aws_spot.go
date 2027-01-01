@@ -234,6 +234,33 @@ func (d *AWSSpotDriver) Down(ctx context.Context) error {
 	return st.Save(d.spot.BudgetStatePath)
 }
 
+// SyncBudget checks EC2 state and closes any stale local session when no
+// running/pending worker exists (e.g., after idle self-termination or Spot reclamation).
+func (d *AWSSpotDriver) SyncBudget(ctx context.Context) (BudgetState, bool, error) {
+	now := d.now().UTC()
+	st, err := LoadBudgetState(d.spot.BudgetStatePath, now)
+	if err != nil {
+		return BudgetState{}, false, err
+	}
+	if st.LastStartedAt == nil {
+		return st, false, nil
+	}
+	workers, err := d.ec2.FindWorkers(ctx, d.spot.Region)
+	if err != nil {
+		return st, false, err
+	}
+	for _, w := range workers {
+		if w.State == "running" || w.State == "pending" {
+			return st, false, nil
+		}
+	}
+	st.RecordStop(now)
+	if err := st.Save(d.spot.BudgetStatePath); err != nil {
+		return st, false, err
+	}
+	return st, true, nil
+}
+
 func mapEC2State(ec2State string) State {
 	switch ec2State {
 	case "pending":

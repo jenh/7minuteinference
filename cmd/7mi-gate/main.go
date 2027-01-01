@@ -19,6 +19,7 @@ import (
 func main() {
 	cfgPath := flag.String("config", "7mi.json", "path to 7mi.json")
 	keysPath := flag.String("keys", "keys.json", "path to hashed keys.json store")
+	activityFile := flag.String("activity-file", "", "optional path to write unix epoch timestamp of last activity (e.g. /run/7mi/last-activity)")
 	flag.Parse()
 
 	cfg, err := config.Load(*cfgPath)
@@ -88,6 +89,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	if *activityFile != "" {
+		gate.StartActivityFlusher(ctx, handler, *activityFile, 30*time.Second, logger)
+	}
 
 	go func() {
 		logger.Info("gate_listening",
