@@ -1,46 +1,50 @@
 # Model Profiles & Choosing Your Models
 
-`7mi` ships hardware-sized profiles baked directly into the binary via `//go:embed`. Pass any built-in name (`tiny`, `mac-24gb`) **or** a path to your own `./custom-profile.json` to `7mi init --profile <name-or-path>`.
+`7mi` ships hardware-sized profiles baked directly into the binary via `//go:embed`. Pass any built-in name (`tiny`, `mac-24gb`, `gpu-24gb`) **or** a path to your own `./custom-profile.json` to `7mi init --profile <name-or-path>`.
 
 ---
 
-## Built-In Profiles (Available Now)
+## Built-In Profiles
+
+Every model and sidecar file across all three built-in profiles has a **pinned SHA-256 checksum** verified on download and by `7mi models check`.
 
 | Profile | Target Hardware | Model ID | Kind | File | Size | SHA-256 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`tiny`** | 8 GB laptop or 1–2 GB CPU VPS *(smoke test)* | `chat-tiny` | `llm` | `qwen2.5-1.5b-instruct-q4_k_m.gguf` | ~986 MB | **Pinned** |
-| | | `stt-tiny` | `stt` | `ggml-base.en.bin` | ~142 MB | Unpinned* |
-| | | `tts-tiny` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~64 MB | Unpinned* |
-| **`mac-24gb`** | 24 GB Apple Silicon MacBook *(exclusive swap, 4-min TTL)* | `chat-14b` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.99 GB | Unpinned* |
-| | | `stt-base` | `stt` | `ggml-base.en.bin` | ~142 MB | Unpinned* |
-| | | `tts-piper` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~64 MB | Unpinned* |
-| **`gpu-24gb`** | AWS `g6.xlarge` (24 GB L4) or home 24 GB GPU *(CUDA `--n-gpu-layers 99`)* | `chat-14b-gpu` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.99 GB | Unpinned* |
-| | | `stt-base-gpu` | `stt` | `ggml-base.en.bin` | ~142 MB | Unpinned* |
-| | | `tts-piper-gpu` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~64 MB | Unpinned* |
+| **`tiny`** | 8 GB laptop or 1–2 GB CPU VPS | `chat-tiny` | `llm` | `qwen2.5-1.5b-instruct-q4_k_m.gguf` | ~1.0 GB | **Pinned** |
+| | | `stt-tiny` | `stt` | `ggml-base.en.bin` | ~142 MB | **Pinned** |
+| | | `tts-tiny` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | **Pinned** |
+| **`mac-24gb`** | 24 GB Apple Silicon MacBook *(exclusive swap, 4-min TTL)* | `chat-14b` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.4 GB | **Pinned** |
+| | | `stt-base` | `stt` | `ggml-base.en.bin` | ~142 MB | **Pinned** |
+| | | `tts-piper` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | **Pinned** |
+| **`gpu-24gb`** | AWS `g6.xlarge` (24 GB L4) or home 24 GB GPU *(CUDA `--n-gpu-layers 99`)* | `chat-14b-gpu` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.4 GB | **Pinned** |
+| | | `stt-base-gpu` | `stt` | `ggml-base.en.bin` | ~142 MB | **Pinned** |
+| | | `tts-piper-gpu` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | **Pinned** |
 
-\* *Artifacts without a pinned `sha256` require `--allow-unverified` on first `7mi models pull`, which prints the real SHA-256 so you can verify and pin it in your profile.*
+Inspect or verify any profile from the CLI:
 
-Inspect any profile from the CLI:
 ```bash
-./bin/7mi models list --profile tiny
-./bin/7mi models list --profile mac-24gb
-./bin/7mi models check
+7mi models list --profile tiny
+7mi models list --profile mac-24gb
+7mi models list --profile gpu-24gb
+7mi models check --config /etc/7mi/7mi.json
 ```
 
-## Choosing Bigger / Better Models on 8 GB Apple Silicon
+> **Which model ID should my app use?** Check `GET /v1/models` with your key — it returns the exact IDs your key is allowed to call (for example `chat-tiny`, `chat-14b`, or `chat-14b-gpu`).
 
-See **[m1-8gb-models.md](m1-8gb-models.md)** for Unsloth dynamic quant recommendations (`Qwen3.5-4B` `UD-Q4_K_XL`, `Qwen3.5-9B`, `Gemma-4-E4B-it`, `Qwen3-8B`, experimental `Qwen3.8-27B`) and the `-fa -ctk q8_0 -ctv q8_0` tips for staying under the 5.3 GB Metal GPU limit.
+## Choosing Models for an 8 GB Mac
 
-## Planned Profiles (Upcoming)
+See **[m1-8gb-models.md](m1-8gb-models.md)** for Unsloth dynamic quant recommendations (`Qwen3.5-4B` `UD-Q4_K_XL`, `Qwen3.5-9B`, `Gemma-4-E4B-it`, `Qwen3-8B`) and tips for staying comfortably under the 5.3 GB Metal GPU memory limit.
 
-- **`cpu-small`** — Tuned 1.5B–3B Q4 LLM + `whisper-small` + Piper for 4–8 GB Linux VPSes.
-- **`gpu-24gb` upgrades** — Optional Kokoro TTS + `whisper-large-v3-turbo` entries once pinned.
+## Planned Profiles
+
+- **`cpu-small`** — tuned 1.5B–3B Q4 LLM + `whisper-small` + Piper for 4–8 GB Linux VPSes.
+- **`gpu-24gb` upgrades** — optional Kokoro TTS and `whisper-large-v3-turbo` entries once checksum-pinned.
 
 ---
 
 ## Bring Your Own Model (Custom Profile JSON)
 
-GGUF makes it easy to swap in coding specialists, multimodal models, Unsloth `UD-*` quants, or community abliterated models with **zero code changes**:
+GGUF makes it easy to swap in coding specialists, multimodal models, or Unsloth `UD-*` quants with **zero code changes**:
 
 1. Create `my-profile.json`:
    ```json
@@ -69,14 +73,15 @@ GGUF makes it easy to swap in coding specialists, multimodal models, Unsloth `UD
    ```
 2. Point `7mi` at it:
    ```bash
-   ./bin/7mi init --driver local --profile ./my-profile.json --force
-   ./bin/7mi models pull --allow-unverified
+   7mi init --driver local --profile ./my-profile.json --force
+   7mi models pull --allow-unverified
    ```
-3. Copy the printed `sha256` into `my-profile.json` so all future `7mi models pull` and `7mi models check` runs verify integrity strictly.
+3. Copy the printed `sha256` into `my-profile.json` so every future `7mi models pull` and `7mi models check` verifies the file strictly.
 
 ### Quick Tips
-- **Only render trusted profile JSON files:** `cmdTemplate` executes commands via `llama-swap`.
-- **Keep `exclusiveSwap: true`** on laptops and single-GPU boxes so switching between LLM, STT, and TTS never runs you out of RAM/VRAM.
-- **Keep `ttlSeconds` short (180–300s)** on shared machines (like a spouse's MacBook) so idle models release memory promptly.
-- **Remember `--log-disable`** on LLM `cmdTemplate`s (and `7mi render` enforces it automatically in `prod` mode).
+
+- **Only use trusted profile JSON files:** `cmdTemplate` defines the command `llama-swap` executes (validated against an executable allowlist with shell metacharacters blocked).
+- **Keep `exclusiveSwap: true`** on laptops and single-GPU boxes so switching between chat, STT, and TTS never runs you out of RAM/VRAM.
+- **Keep `ttlSeconds` short (180–300s)** on shared machines (like a family MacBook) so idle models release memory quickly.
+- **Keep `--log-disable`** on LLM `cmdTemplate`s (`7mi render` enforces it automatically in `prod` mode).
 - Credit any new model weights you ship or publish in [../credits.md](../credits.md).

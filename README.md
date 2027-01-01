@@ -1,94 +1,84 @@
 # 7 Minute Inference
 
-A self-controlled, cloud-agnostic inference server with easy model switching, voice support (STT + TTS), and friend-safe API key management—built to test on tiny hardware and run for pennies when idle.
+Run your own private AI server—chat, speech-to-text, text-to-speech, and approval-gated web search—behind **one standard OpenAI-compatible API**, with zero prompt logging and friend-safe API keys.
 
-Companion CLI: **`7mi`** (written in Go, zero third-party dependencies).
-Inspired by [sevenminuteserver](https://github.com/jenh/sevenminutevpn).
+Inspired by [sevenminuteserver](https://github.com/jenh/sevenminutevpn). Companion CLI: **`7mi`** (pure Go standard library, zero third-party dependencies).
 
-## Status
+## Pick Your Setup
 
-Early build phase—M1 through M4 are in place. See [ARCHITECTURE.md](ARCHITECTURE.md) for the blueprint, hardware profile ladder (including `mac-24gb` and `gpu-24gb`), and privacy/alerting design.
+| You have… | Guide | Rough time | Typical idle cost |
+| :--- | :--- | :--- | :--- |
+| **A 24 GB MacBook** (home node) | [docs/deploy-macos.md](docs/deploy-macos.md) | ~10 min | **$0/mo** |
+| **Any Linux server or VPS** (CPU or NVIDIA GPU) | [docs/deploy-linux.md](docs/deploy-linux.md) | ~5–10 min | $5–$12/mo (VPS) |
+| **Docker on a VPS** (Compose + optional Caddy HTTPS) | [docs/deploy-vps.md](docs/deploy-vps.md) | ~10 min | $5–$12/mo (VPS) |
+| **AWS GPU on demand** (`g6.xlarge`, 24 GB NVIDIA L4) | [docs/deploy-aws.md](docs/deploy-aws.md) | ~15 min | **~$1–$3/mo** (S3 only when off) |
+| **Just want to try it locally on your laptop** | [Try it locally](#try-it-locally) below | ~3 min | **$0/mo** |
 
-## Roadmap
+Once your server is running, jump straight to **[docs/using-your-server.md](docs/using-your-server.md)** for copy-paste `curl` examples, Python snippets, and connecting apps like `ats-tts-resume` and `eoat`.
 
-- [x] **M1:** Go repo scaffold, `7mi.json` config schema (zero-dep stdlib), privacy invariants, `tiny` profile, `llama-swap.yaml` generator, and unit tests
-- [x] **M2:** Tiny-hardware PoC tooling — `7mi models pull|check`, `7mi doctor`, and `7mi-piper-shim` (OpenAI `/v1/audio/speech` wrapper with zero prompt/text logging)
-- [x] **M3:** `7mi-gate` auth proxy with hashed per-friend API keys (`7mi keys add|list|revoke`), model allowlists, rate/token limits, privacy-first `log/slog` JSON telemetry (masked/hashed IP), and debounced anomaly webhook alerts
-- [x] **M4:** Portable deployment bundle — Docker Compose (`Dockerfile.gate`, shared loopback namespace), hardened `systemd` units, privacy-clean Caddy TLS config, `internal/driver` interface, embedded `mac-24gb` profile, and macOS `launchd` auto-run guide
-- [x] **M4.5:** Approval-gated tool calling (`ask` / `deny` / `auto`) with exact outbound query preview, pluggable `searxng` + `brave` search backends, structured `references`, `/v1/tools/approvals` API, and `7mi tools pending | approve | deny`
-- [x] **M5 (plumbing):** `aws-spot` driver (`internal/driver/aws_spot.go`, `budget.go`), `7mi aws init|status|up|down|budget`, embedded `gpu-24gb` profile, least-privilege IAM policies, `s3-sync.sh`, and `user-data.sh` (live AWS verification pending)
-- [ ] **M6:** Companion book / EPUB
+## What You Get
 
-## Guides & Documentation (`/docs`)
+- **One OpenAI-compatible endpoint (`/v1`)** powered by `llama-swap`, so chat (`llama-server`), speech-to-text (`whisper-server`), and text-to-speech (`piper` via `7mi-piper-shim`) share memory safely and unload when idle.
+- **Privacy by default (`prod` mode):** zero prompt, response, audio, search query, or raw API key logging. Only structured metadata (key ID, masked/hashed IP, token counts, latency) is recorded.
+- **Friend-safe API keys:** every person or app gets its own `7mi_...` token with optional model allowlists, rate limits, hourly token caps, and one-command revocation.
+- **Approval-gated web search:** with `toolApproval: "ask"` (default), nothing leaves your server until you inspect the exact destination and outgoing query and approve it. Ships with self-hosted **SearXNG** (free) and optional **Brave Search**.
+- **SHA-256 verified models:** every model and extra file across all three built-in profiles (`tiny`, `mac-24gb`, `gpu-24gb`) is checksum-pinned.
 
-- **Using your server (`curl`, Python, remote apps like `ats-tts-resume` & `eoat`):** [docs/using-your-server.md](docs/using-your-server.md)
-- **24 GB MacBook (auto-run via `launchd`, $0/mo):** [docs/deploy-macos.md](docs/deploy-macos.md)
-- **Any Linux VPS (Lightsail / DigitalOcean / Mythic Beasts / Hetzner):** [docs/deploy-vps.md](docs/deploy-vps.md) · [docs/deploy-linux.md](docs/deploy-linux.md)
-- **Private web search (SearXNG sidecar):** [docs/deploy-searxng.md](docs/deploy-searxng.md)
-- **AWS Spot GPU (`g6.xlarge` + S3 vault, ~$1–$3/mo idle):** [docs/deploy-aws.md](docs/deploy-aws.md)
-- **Model profiles & custom GGUFs:** [docs/profiles.md](docs/profiles.md)
-- **8 GB M1 model selection notes:** [docs/m1-8gb-models.md](docs/m1-8gb-models.md)
+## Try It Locally
+
+```bash
+# 1. Create a local config and inspect the tiny profile (~1.2 GB total)
+go run ./cmd/7mi init
+go run ./cmd/7mi models list --profile tiny
+
+# 2. Download the verified chat model (add --with-voice flows or pull all for STT/TTS)
+go run ./cmd/7mi models pull --only chat-tiny
+
+# 3. Mint an API key for yourself (save the printed token!)
+go run ./cmd/7mi keys add --label my-laptop --rate-per-min 60 --tokens-per-hour 100000
+
+# 4. Start everything with the opt-in loopback-only chat UI
+go run ./cmd/7mi up --ui
+```
+
+Open **`http://127.0.0.1:8080/ui`** in your browser. It includes inline **Approve / Deny** cards for `web_search` and clickable **References**. Press `Ctrl-C` to stop everything cleanly.
+
+## All Guides (`/docs`)
+
+- **[Using your server](docs/using-your-server.md)** — `curl`, Python, remote access (SSH tunnel / Tailscale / Caddy), connecting apps
+- **[Linux setup (one command or manual)](docs/deploy-linux.md)** — Ubuntu, Debian, Amazon Linux 2023, CentOS/Rocky (CPU & NVIDIA CUDA)
+- **[Docker Compose & Caddy HTTPS](docs/deploy-vps.md)** — portable VPS deployment + firewall port table
+- **[24 GB MacBook home node](docs/deploy-macos.md)** — `build-macos.sh` + `launchd` auto-start & pause/resume
+- **[AWS Spot GPU (`g6.xlarge`)](docs/deploy-aws.md)** — wake-on-request L4 GPU, S3 model storage, budget guard
+- **[Private web search (SearXNG)](docs/deploy-searxng.md)** — loopback search sidecar
+- **[Model profiles & custom GGUFs](docs/profiles.md)** — built-in profiles + bringing your own models
+- **[8 GB Apple Silicon notes](docs/m1-8gb-models.md)** — compact model picks for smaller Macs
 
 > Machine-applied configs and templates live under `deploy/`; human-facing guides live under `docs/`.
 
-## Hardware & Platform Support
+## Hardware & Verification Status
 
-| Platform / Accelerator | Status | Notes |
+| Platform | Status | Verified live |
 | :--- | :--- | :--- |
-| **Apple Silicon (Metal)** | Supported | Automatic via Homebrew `llama.cpp`; use `./build-macos.sh` |
-| **Linux x86_64 (CPU)** | Supported | Pre-built AL2023 & Ubuntu binaries in GitHub Releases (`build-inference.sh`) |
-| **Linux x86_64 (NVIDIA CUDA)** | Supported (`--cuda auto`) | Auto-detects `nvidia-smi`; fetches CUDA `llama.cpp` release or compiles `-DGGML_CUDA=ON` (`nvcc` required for source build). Docker users can use `llama-swap:unified-cuda`. |
-| **Linux arm64 (CPU)** | Source fallback | Go binaries pre-built; `llama-server`/`whisper-server` compile from source in `/var/tmp` |
-| **AMD ROCm / Vulkan / Intel GPU** | Bring-your-own binary | Pre-install `llama-server` on `PATH` (or use `llama-swap:unified-vulkan` container); installer skips overwriting it |
+| **Apple Silicon (Metal)** | Supported (`./build-macos.sh`) | 8 GB M1 (`tiny`, `7mi up --ui`, approval UI) |
+| **Linux x86_64 CPU** | Supported (`./build-inference.sh`) | Amazon Linux 2023 (2 GB RAM: full 8/8 stack + SearXNG) |
+| **Linux x86_64 NVIDIA CUDA** | Supported (`--cuda auto`) | AWS `g6.xlarge` Ubuntu 24.04 (24 GB L4: chat, TTS, CUDA STT, SearXNG, privacy logs) |
+| **Linux arm64 CPU** | Source fallback | Go binaries cross-compiled; C++ runtimes build from source |
+| **AMD ROCm / Vulkan / Intel GPU** | Bring-your-own `llama-server` | Pre-install on `PATH`; installer leaves it untouched |
 
-## Walkthrough (Test M1 + M2 Locally)
+## Developer Quick Check & Roadmap
 
-1. **Run all unit tests:**
-   ```bash
-   go test -v ./...
-   ```
-2. **Inspect the embedded `tiny` profile (~1.2 GB total):**
-   ```bash
-   go run ./cmd/7mi models --profile tiny
-   ```
-3. **Create and validate a local config (gitignored):**
-   ```bash
-   go run ./cmd/7mi init
-   go run ./cmd/7mi validate
-   ```
-4. **Preview the generated `llama-swap.yaml`:**
-   ```bash
-   go run ./cmd/7mi render -o -
-   ```
-5. **Try breaking the privacy guardrail:** temporarily set `"logPrompts": true` in `7mi.json` and run `go run ./cmd/7mi validate`—`prod` mode refuses to pass. Flip it back to `false` when done.
-6. **Check your local runtime binaries & preview model downloads (no files written):**
-   ```bash
-   go run ./cmd/7mi doctor
-   go run ./cmd/7mi models pull --dry-run
-   go run ./cmd/7mi models check
-   ```
-7. **When ready to run live TTS:** build the Piper shim binary:
-   ```bash
-   go build -o ./bin/7mi-piper-shim ./cmd/7mi-piper-shim
-   ```
-8. **Run the whole stack with one command (`7mi up`):**
-   ```bash
-   go run ./cmd/7mi keys add --label my-laptop --rate-per-min 60 --tokens-per-hour 100000
-   go run ./cmd/7mi up --ui
-   ```
-   Open **`http://127.0.0.1:8080/ui`** for the opt-in, loopback-only chat UI with inline `web_search` **Approve / Deny** cards (showing the exact destination and outgoing query) and clickable **References**.
+```bash
+go test ./...
+./scripts/smoke-test.sh "$SEVENMI_API_KEY"
+```
 
-   `7mi up` automatically uses `llama-swap` when installed (or falls back cleanly to `llama-server` with `LLAMA_API_KEY` passed via env and `--log-disable`), runs `7mi-gate` in-process with privacy-first logging, generates an ephemeral internal upstream secret if `LLAMA_SWAP_API_KEY` isn't set, and stops both cleanly on `Ctrl-C`.
+- [x] Config schema, privacy guardrails, `llama-swap.yaml` renderer, SHA-256 model downloader
+- [x] `7mi-gate` auth proxy, hashed per-key limits, `7mi-piper-shim`, privacy-first logs & alerts
+- [x] Approval-gated `web_search` (`searxng` / `brave`), loopback web UI, `7mi tools` CLI
+- [x] Portable Docker Compose, hardened `systemd` units, Caddy TLS, macOS `launchd`
+- [x] AWS `g6.xlarge` L4 live verification, `aws-spot` driver & budget guard plumbing
+- [ ] Live AWS Spot launch-template + golden AMI + idle self-reap run (waiting on Spot quota)
+- [ ] Companion book / EPUB
 
-   To revoke a key immediately:
-   ```bash
-   go run ./cmd/7mi keys revoke <key-id>
-   ```
-
-## Privacy Rule
-
-In `prod` mode (the default), **no prompt, response, or audio content is ever logged**. Only structured metadata (connection attempts, key IDs, rejection reasons, token/byte counts, latency) is recorded. See [ARCHITECTURE.md](ARCHITECTURE.md#logging-privacy--security-alerts).
-
-## Credits
-
-All upstream projects, runtimes, models, and assets are tracked in [credits.md](credits.md).
+Deep technical architecture lives in [ARCHITECTURE.md](ARCHITECTURE.md). All upstream projects, runtimes, and models are credited in [credits.md](credits.md).

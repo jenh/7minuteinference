@@ -1,52 +1,108 @@
-# AWS Spot Wake-on-Request (`aws-spot` — M5 Plumbing)
+# AWS GPU on Demand (`g6.xlarge`, 24 GB NVIDIA L4)
 
-Ultra-cheap cloud GPU pattern: **~$1–$3/mo idle** for S3 model storage, and **~$0.45–$0.60/hr Spot** (`g6.xlarge`, 24 GB NVIDIA L4) *only while awake*, guarded by hard daily/monthly awake-hour caps.
+| | |
+| :--- | :--- |
+| **What you'll get** | `Qwen2.5-14B-Instruct` on a 24 GB **NVIDIA L4** + CUDA Whisper STT + Piper TTS + SearXNG, guarded by hard daily/monthly awake-hour caps |
+| **Measured live speed** | **`1,205 tok/s` prompt** · **`27.2 tok/s` generation** · Piper TTS → CUDA Whisper STT round-trip verified! |
+| **Rough cost** | **~$1–$3/mo idle** (S3 model storage only) · **~$0.62–$0.68/hr Spot** or **~$0.80/hr On-Demand** while awake *(check live pricing in your region)* |
+| **Verified live on** | AWS `g6.xlarge` (`us-east-1`, Ubuntu 24.04 Deep Learning OSS Nvidia Driver GPU AMI, `80 GB gp3` root volume) |
 
-> **Status:** Core Go plumbing (`internal/driver/aws_spot.go`, `budget.go`, `7mi aws`), `gpu-24gb` profile, and least-privilege IAM/bootstrap templates are in place and unit-tested offline. **Recommended first step:** verify a Linux host using [deploy-linux.md](deploy-linux.md) before testing Spot GPUs live.
+> **Current status:** Full inference stack (`chat-14b-gpu`, `tts-piper-gpu`, `stt-base-gpu`, SearXNG, approval gate, privacy logs, `/run/7mi/last-activity`) is **verified live on an L4** and all `gpu-24gb` models are **SHA-256 pinned**. Live Spot wake/reap via Launch Template + golden AMI is the next step once Spot quota is approved.
 
-## Tomorrow's Verification Checklist
+---
 
-### 1. Offline checks (no AWS spend, no AWS credentials needed)
+## 1. Check Your AWS GPU Quota First (Free!)
+
+AWS accounts often start with **0 vCPUs** for G/VT Spot even if On-Demand is high:
+
 ```bash
-go test -v ./internal/driver ./internal/profile
-go run ./cmd/7mi models list --profile gpu-24gb
-go run ./cmd/7mi aws budget --config 7mi.json
+# Spot G and VT (need >= 4 vCPUs for g6.xlarge; request 8 for headroom)
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-3819A6DF --region us-east-1
+
+# On-Demand G and VT
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-DB2E81BA --region us-east-1
+
+# Check live g6.xlarge Spot prices
+aws ec2 describe-spot-price-history --region us-east-1 \
+  --instance-types g6.xlarge --product-descriptions "Linux/UNIX" --max-items 6 \
+  --query 'SpotPriceHistory[*].[AvailabilityZone,SpotPrice]' --output table
 ```
 
-### 2. AWS prerequisites (one-time)
-1. **S3 bucket** in the same region as your EC2 worker (e.g., `us-east-1` — same-region S3 → EC2 is **$0 egress**).
-   - Enable **Block Public Access** and default SSE-S3 encryption.
-2. **IAM role for the Spot worker** using [../deploy/aws/iam-worker-policy.json](../deploy/aws/iam-worker-policy.json) (read-only on your model prefix + `ec2:TerminateInstances` scoped strictly to `ec2:ResourceTag/7mi-role=worker`).
-3. **IAM policy for your CLI/gatekeeper** using [../deploy/aws/iam-gatekeeper-policy.json](../deploy/aws/iam-gatekeeper-policy.json).
-4. **EC2 Launch Template** using your GPU AMI + worker IAM role + security group (only `443`/`80` with Caddy, or VPN-only — **never expose `9090` or `8888`!**) + [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh).
-   - Note: `7mi aws` disables on-demand fallback by default (`spotFallbackOnDemand: false`) so Spot capacity crunches won't surprise your bill.
+> **Good to know:** `7mi aws` defaults to `spotFallbackOnDemand: false`, so Spot capacity crunches won't silently bump your bill to On-Demand.
 
-### 3. Sync models to S3 (dry-run first!)
+---
+
+## 2. Quick One-Off Test Box (Verify Before Snapshotting an AMI)
+
+1. Launch an Ubuntu 24.04 **Deep Learning Base OSS Nvidia Driver GPU AMI** (`g6.xlarge`) with an **`80 GB gp3`** root volume (`DeleteOnTermination=true` — recent Deep Learning AMIs require ≥ 75 GB!). Lock SSH port `22` to your IP only; keep `8080`, `9090`, and `8888` closed.
+2. Run the one-command installer on the box:
+   ```bash
+   git clone https://github.com/jenh/7minuteinference.git
+   cd 7minuteinference
+   sudo ./build-inference.sh --profile gpu-24gb --cuda auto --with-voice --enable-firewall
+   ```
+   `build-inference.sh` automatically detects `/usr/local/cuda*/bin/nvcc`, pairs upstream `ubuntu-cuda` binaries with their companion `cudart-` archive, isolates `llama.cpp` and `whisper.cpp` `libggml-*.so` wrappers, and installs the `PrivateDevices=false` drop-in for `llama-swap.service`.
+3. Verify everything in 30 seconds:
+   ```bash
+   sudo 7mi doctor --config /etc/7mi/7mi.json
+   KEY="$(sudo -u sevenmi 7mi keys add --keys /etc/7mi/keys.json --label l4-test --tool-approval ask | awk '/^[[:space:]]*7mi_/ {print $1}')"
+   sudo systemctl restart 7mi-gate
+   ./scripts/smoke-test.sh "$KEY" http://127.0.0.1:8080 chat-14b-gpu tts-piper-gpu stt-base-gpu
+   ```
+4. Connect from your Mac over an SSH tunnel (see **[using-your-server.md](using-your-server.md)**) — zero extra firewall ports!
+
+---
+
+## 3. Turning It Into a Wake-on-Request Spot Setup (`7mi aws`)
+
+### One-time AWS resources
+1. **Private S3 bucket** in the same region as your worker (same-region S3 → EC2 is **$0 egress**). Enable Block Public Access + default SSE-S3 encryption.
+2. **Worker IAM role** using [../deploy/aws/iam-worker-policy.json](../deploy/aws/iam-worker-policy.json) (read-only on your model prefix, `ssm:GetParameter` scoped to `parameter/7mi/*`, and `ec2:TerminateInstances` scoped strictly to `ec2:ResourceTag/7mi-role=worker`).
+3. **Gatekeeper / CLI IAM policy** using [../deploy/aws/iam-gatekeeper-policy.json](../deploy/aws/iam-gatekeeper-policy.json).
+4. **Golden private AMI** *(recommended!)* — clean out `/etc/7mi/keys.json` and `/etc/7mi/env` first (store secrets in SSM Parameter Store as `SecureString` under `/7mi/*`, never baked into an AMI!), then snapshot the working instance so Spot cold starts boot in ~45 seconds instead of compiling.
+5. **EC2 Launch Template** using that AMI, the worker IAM role, your tight Security Group, and [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh).
+
+### Sync models to S3 (dry-run first!)
+
 ```bash
 ./deploy/aws/s3-sync.sh --bucket YOUR_BUCKET --prefix 7mi/models
 ./deploy/aws/s3-sync.sh --bucket YOUR_BUCKET --prefix 7mi/models --apply
 ```
 
-### 4. Initialize `aws-spot.json` & test lifecycle
+### Drive the lifecycle
+
 ```bash
-./bin/7mi aws init --region us-east-1 --bucket YOUR_BUCKET --launch-template lt-0123456789abcdef0
-./bin/7mi aws budget
-./bin/7mi aws status
-./bin/7mi aws up       # Checks hard daily/monthly cap BEFORE launching Spot g6.xlarge
-./bin/7mi aws status   # Check instance ID, state, and IP
-./bin/7mi aws down     # Terminates tagged worker & updates awake-hour budget state
+7mi aws init --region us-east-1 --bucket YOUR_BUCKET --launch-template lt-0123456789abcdef0
+7mi aws budget   # syncs against live EC2 state & enforces daily/monthly hour caps
+7mi aws up       # refuses to launch if over budget; starts Spot g6.xlarge
+7mi aws status   # instance ID, state, IP
+7mi aws down     # terminates tagged worker & logs awake hours
 ```
 
-### 5. Clean teardown check
-Always confirm zero lingering workers after testing:
+---
+
+## 4. Clean Teardown (Don't Forget!)
+
+For any temporary test box:
+
 ```bash
-./bin/7mi aws status
-# Should report: state=stopped (no active 7mi-role=worker)
+aws ec2 terminate-instances --region us-east-1 --instance-ids "$INSTANCE_ID"
+aws ec2 wait instance-terminated --region us-east-1 --instance-ids "$INSTANCE_ID"
+aws ec2 delete-security-group --region us-east-1 --group-id "$SG_ID"
 ```
 
-## Notes & Ready Features
-- **Idle self-termination (wired!):** `7mi-gate` now accepts `--activity-file /run/7mi/last-activity` (enabled in `deploy/systemd/7mi-gate.service` with `RuntimeDirectory=7mi`), and [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh) initializes the stamp at boot and installs `7mi-idle-reap.timer` (runs every minute via IMDSv2) so even an unused booted worker terminates cleanly after `IDLE_STOP_MINUTES`.
-- **Runtime secrets via SSM (wired!):** Set `SSM_CONFIG_PREFIX=/7mi` in `user-data.sh` (Store `env` and `keys.json` as `SecureString` parameters — never bake secrets into your AMI!). Worker IAM policy scopes `ssm:GetParameter` strictly to `parameter/7mi/*`.
-- **EC2 budget reconciliation (wired!):** `7mi aws budget` syncs against live EC2 state and closes stale local sessions if a worker self-terminated or AWS reclaimed Spot.
-- **Optional Lambda wake trigger:** Plugs directly in front of the same `LaunchTemplateId` + `7mi-role=worker` contract once live `aws up/down` is verified.
-- **Cost estimates** (`$0.50/hr` default in `aws-spot.json`) are planning estimates only — check live AWS Spot pricing for your region/AZ.
+And for `7mi aws` workers, confirm:
+
+```bash
+7mi aws status
+# -> state=stopped (no active 7mi-role=worker)
+```
+
+---
+
+## Built-In Guardrails
+
+- **Idle self-termination:** `7mi-gate` writes `/run/7mi/last-activity` at boot and every 30s (`deploy/systemd/7mi-gate.service`), and [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh) installs `7mi-idle-reap.timer` (IMDSv2) to terminate the worker automatically after `IDLE_STOP_MINUTES`.
+- **Budget reconciliation:** `7mi aws budget` checks live EC2 state and closes stale local sessions if AWS reclaimed Spot or the instance self-terminated.
+- **No baked secrets:** set `SSM_CONFIG_PREFIX=/7mi` in `user-data.sh` to load `env` and `keys.json` at boot.
+- **Offline tests:** `go test -v ./internal/driver ./internal/profile` runs without AWS credentials or spend.
