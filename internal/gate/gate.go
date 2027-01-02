@@ -24,6 +24,7 @@ import (
 	"unicode"
 
 	"github.com/jenh/7minuteinference/internal/config"
+	"github.com/jenh/7minuteinference/internal/driver"
 	"github.com/jenh/7minuteinference/internal/keys"
 	"github.com/jenh/7minuteinference/internal/tools"
 )
@@ -38,15 +39,16 @@ const (
 
 // Options configures a Gate HTTP proxy instance.
 type Options struct {
-	Config      config.Config
-	Keys        *keys.Store
-	Tools       *tools.Manager
-	UpstreamKey string
-	IPSalt      string
-	Logger      *slog.Logger
-	Alerter     *Alerter
-	Transport   http.RoundTripper // Optional override for testing.
-	Now         func() time.Time
+	Config       config.Config
+	Keys         *keys.Store
+	Tools        *tools.Manager
+	Orchestrator *Orchestrator // Optional wake-on-request / idle auto-stop coordinator.
+	UpstreamKey  string
+	IPSalt       string
+	Logger       *slog.Logger
+	Alerter      *Alerter
+	Transport    http.RoundTripper // Optional override for testing.
+	Now          func() time.Time
 }
 
 // Gate is the privacy-first auth, rate-limit, accounting, and alerting proxy
@@ -55,6 +57,7 @@ type Gate struct {
 	cfg            config.Config
 	keys           *keys.Store
 	tools          *tools.Manager
+	orchestrator   *Orchestrator
 	upstreamKey    string
 	ipSalt         string
 	trustedProxies []netip.Prefix
@@ -63,6 +66,7 @@ type Gate struct {
 	proxy          *httputil.ReverseProxy
 	now            func() time.Time
 	lastActivity   atomic.Int64
+	inFlight       atomic.Int64
 	reqSeq         atomic.Uint64
 
 	mu             sync.Mutex
@@ -80,6 +84,7 @@ type reqMeta struct {
 	keyID         string
 	toolPolicy    string
 	allowedModels []string
+	upstreamURL   *url.URL
 }
 
 type tokenSample struct {
@@ -150,6 +155,7 @@ func New(opts Options) (*Gate, error) {
 		cfg:            opts.Config,
 		keys:           opts.Keys,
 		tools:          toolMgr,
+		orchestrator:   opts.Orchestrator,
 		upstreamKey:    opts.UpstreamKey,
 		ipSalt:         salt,
 		trustedProxies: ParseTrustedProxies(opts.Config.TrustedProxies),
@@ -169,6 +175,11 @@ func New(opts Options) (*Gate, error) {
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
+		if meta, ok := req.Context().Value(reqMetaKey).(reqMeta); ok && meta.upstreamURL != nil {
+			req.URL.Scheme = meta.upstreamURL.Scheme
+			req.URL.Host = meta.upstreamURL.Host
+			req.Host = meta.upstreamURL.Host
+		}
 		req.Header.Del("Authorization")
 		// Force uncompressed responses so JSON allowlist filtering & tool interception cannot fail open on gzip.
 		req.Header.Del("Accept-Encoding")
@@ -179,6 +190,9 @@ func New(opts Options) (*Gate, error) {
 	rp.ModifyResponse = g.modifyUpstreamResponse
 	rp.FlushInterval = -1 // Stream SSE tokens immediately without buffering.
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		if g.orchestrator != nil {
+			g.orchestrator.InvalidateCache()
+		}
 		logger.Error("upstream_error",
 			"path", r.URL.Path,
 			"err", err.Error(),
@@ -196,6 +210,11 @@ func (g *Gate) LastActivity() time.Time {
 		return time.Time{}
 	}
 	return time.Unix(0, ns).UTC()
+}
+
+// InFlight returns the number of proxy requests currently being served upstream.
+func (g *Gate) InFlight() int64 {
+	return g.inFlight.Load()
 }
 
 // ServeHTTP enforces auth, route allowlist, model allowlists, streaming tool safety,
@@ -428,16 +447,49 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var dynamicUpstream *url.URL
+	if g.orchestrator != nil {
+		targetURL, ready, err := g.orchestrator.EnsureReady(r.Context())
+		if err != nil {
+			if errors.Is(err, driver.ErrBudgetExceeded) {
+				writeAPIError(w, http.StatusTooManyRequests, "budget_exceeded", err.Error())
+				return
+			}
+			g.logger.Error("worker_orchestration_error", "reqId", reqID, "err", err.Error())
+			writeAPIError(w, http.StatusBadGateway, "worker_unavailable", "inference worker unavailable")
+			return
+		}
+		if !ready {
+			w.Header().Set("Retry-After", "30")
+			writeAPIError(w, http.StatusServiceUnavailable, "worker_waking", "inference worker is waking up; retry shortly")
+			g.logger.Info("worker_waking_response",
+				"reqId", reqID,
+				"keyId", rec.ID,
+				"label", rec.Label,
+				"path", r.URL.Path,
+				"status", http.StatusServiceUnavailable,
+			)
+			return
+		}
+		dynamicUpstream = targetURL
+	}
+
 	g.lastActivity.Store(g.now().UnixNano())
 
 	r = r.WithContext(context.WithValue(r.Context(), reqMetaKey, reqMeta{
 		keyID:         rec.ID,
 		toolPolicy:    toolPolicy,
 		allowedModels: rec.AllowedModels,
+		upstreamURL:   dynamicUpstream,
 	}))
 
 	cw := &usageCaptureWriter{ResponseWriter: w, status: http.StatusOK}
-	g.proxy.ServeHTTP(cw, r)
+	g.inFlight.Add(1)
+	func() {
+		defer g.inFlight.Add(-1)
+		g.proxy.ServeHTTP(cw, r)
+	}()
+	g.lastActivity.Store(g.now().UnixNano())
 
 	promptTok, compTok, totalTok := cw.usage()
 	if totalTok > 0 {

@@ -47,8 +47,8 @@ Clients (your laptop, apps, friends' apps, Open WebUI, curl)
 │  Layer 2: Lifecycle Drivers (pluggable Go interface)     │
 │  - Phase 1: local     (laptop / Docker / native macOS)   │
 │  - Phase 1: ssh       (Lightsail, DO, Mythic Beasts, LAN)│
-│  - Phase 2: aws-spot  (S3 vault + Lambda wake + g6 Spot) │
-│  - Future:  runpod, gcp, tailscale-only, etc.            │
+│  - Phase 2: aws-spot  (S3 vault + 7mi-gate + g6 Spot)    │
+│  - Future:  gcp-spot, azure-spot, runpod, etc.           │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -104,7 +104,7 @@ Both support dynamic LLM swapping, and `llama-server` router mode has zero extra
 | **`tiny`** *(PoC)* | 8 GB laptop (M1, etc.) or 1–2 GB CPU VPS | Small 0.5B–1.5B Q4 GGUF | `tiny` / `base` | Piper (CPU) | $0 local / ~$5–$12/mo VPS |
 | **`mac-24gb`** | 24 GB Apple Silicon MacBook over LAN / VPN (exclusive swap + 4 min idle TTL) | `Qwen2.5-14B-Instruct-Q4_K_M` (~9 GB) | `base.en` | Piper (CPU) | $0/mo (idle TTL frees RAM) |
 | **`cpu-small`** | 4–8 GB VPS (Lightsail, DO, Mythic Beasts) | 1.5B–3B Q4 GGUF | `small` | Piper (CPU) | ~$12–$40/mo flat |
-| **`gpu-24gb`** | AWS `g6.xlarge` (L4 24 GB) or home GPU | 8B–32B Q4/Q6 GGUF | `large-v3-turbo` | Kokoro | ~$1–$3/mo S3 idle + ~$0.45–$0.60/hr Spot while awake |
+| **`gpu-24gb`** | AWS `g6.xlarge` (L4 24 GB) or home GPU | `Qwen2.5-14B-Instruct-Q4_K_M` (~8.4 GB, `--n-gpu-layers 99`) | `base.en` (CUDA) | Piper (CPU) | ~$1–$3/mo S3 idle + ~$0.62–$0.68/hr Spot while awake |
 
 *(Exact pinned model IDs, checksums, and download URLs live in embedded manifests under `internal/profile/profiles/` and are credited in `credits.md`. Optional future idea: an explicit opt-in external API route in `7mi-gate` for rare frontier-size requests—never a silent fallback—so private prompts never leave your box unintentionally.)*
 
@@ -113,12 +113,20 @@ Both support dynamic LLM swapping, and `llama-server` router mode has zero extra
 
 ---
 
-## 4. Phase 2 Preview: AWS Ultra-Cheap Wake-on-Request (`aws-spot`)
+## 4. Phase 2: Cloud-Agnostic Wake-on-Request (`aws-spot` & Future Clouds)
 
-- **Model Vault:** Amazon S3 Standard (`~$0.023/GB-mo`). 50–100 GB of models costs **~$1.15–$2.30/mo** sitting idle. Same-region S3 → EC2 transfer is **$0 egress**.
-- **Gatekeeper:** Tiny always-on trigger (AWS Lambda + Function URL, well within free tier for personal + friends traffic).
-- **Compute:** Ephemeral **`g6.xlarge` Spot** (optional on-demand fallback). Pulls requested model set from S3, serves `llama-swap`, and **terminates itself** after `idleTimeout` minutes of silence.
-- **Safety Net:** Hard daily/monthly max awake-hours cap enforced before any wake call, so a runaway script can never blow the budget.
+Designed for **simplest ops, fewest extra accounts, and max cloud portability** (no Lambda, DynamoDB, API Gateway, or third-party VPN SaaS required):
+
+- **Model Vault:** Private object storage in the same region (Amazon S3 Standard, `~$0.023/GB-mo`). 50–100 GB of models costs **~$1.15–$2.30/mo** sitting idle, with **$0 S3 → EC2 egress** in the same region.
+- **Gatekeeper (`7mi-gate` + `Orchestrator`):** One tiny always-on box (e.g., $3.50–$5/mo Lightsail/VPS or free-tier `e2-micro`) running Caddy (static IP + HTTPS once) + `7mi-gate --aws-spot-config ... --worker-endpoint ...` + plain WireGuard. Owns `keys.json`, `budget.json`, privacy logs, and search approvals locally.
+  - Unauthenticated/invalid requests can **never** wake a worker.
+  - Authorized requests while stopped trigger a **single-flight `driver.Up()`** and return `503` + `Retry-After: 30` (`worker_waking`).
+  - Once `idleStopMinutes` passes with **zero in-flight requests**, `StartIdleLoop` calls `driver.Down()`.
+- **Compute:** Ephemeral **`g6.xlarge` Spot** (`spotFallbackOnDemand: false` by default). Pulls models from S3, joins WireGuard outbound (zero public ports needed on the worker!), serves `llama-swap`, and keeps `7mi-idle-reap.timer` (IMDSv2) as a dead-man's switch in case the gatekeeper goes down.
+- **Safety Net:** Hard daily/monthly max awake-hours cap enforced before any wake call (`429 budget_exceeded` when capped), so a runaway script can never blow the budget.
+- **Portability:** Moving AWS → GCP → Azure means implementing one new Go file for the 3-method `internal/driver.Driver` interface (`Status`, `Up`, `Down`).
+
+*(Solo / batch users who don't need an always-on endpoint can skip the gatekeeper box completely and just run `7mi aws up` → SSH tunnel → `7mi aws down`.)*
 
 ---
 
@@ -147,12 +155,13 @@ Both support dynamic LLM swapping, and `llama-server` router mode has zero extra
 │   └── 7mi-gate/         # Lightweight auth, rate-limit & wake/sleep proxy (M3)
 ├── internal/
 │   ├── config/           # 7mi.json schema, validation, privacy invariants, defaults
-│   ├── profile/          # Embedded profile manifests (tiny; mac-24gb / cpu-small / gpu-24gb planned)
+│   ├── profile/          # Embedded SHA-256-pinned manifests (tiny, mac-24gb, gpu-24gb)
 │   ├── models/           # Streaming HTTPS model downloader with atomic rename & SHA-256 verification
 │   ├── llamaswap/        # Deterministic llama-swap.yaml generator
-│   ├── keys/             # Hashed API key store, scopes, revocation (M3)
-│   ├── driver/           # Lifecycle driver interface + local / ssh / aws-spot (M4/M5)
-│   └── smoke/            # End-to-end chat / STT / TTS smoke tester
+│   ├── keys/             # Hashed API key store, scopes, revocation
+│   ├── tools/            # Approval-gated web_search (searxng / brave) & references
+│   ├── gate/             # Auth proxy, privacy logging, alerts, activity stamp & cloud-agnostic Orchestrator
+│   └── driver/           # Lifecycle driver interface + local / ssh / aws-spot + budget guard
 ├── deploy/
 │   ├── compose/          # Portable Docker Compose templates (cpu & gpu)
 │   └── systemd/          # Bare-metal / VPS systemd units
@@ -169,5 +178,5 @@ Both support dynamic LLM swapping, and `llama-server` router mode has zero extra
 2. **M2 — Tiny Local PoC:** Pull tiny LLM + `whisper-base` + Piper TTS, bring up `llama-swap` locally on 8 GB M1 (or Docker/native), verify chat + STT + TTS with `7mi test`.
 3. **M3 — `7mi-gate` & Friend Keys:** Add hashed per-friend key management (`7mi keys`), rate limiting, request logging (no prompt content by default for privacy!), and idle activity tracking.
 4. **M4 — Portable VPS Driver (`ssh`):** Deploy the exact same stack cleanly to a tiny Linux VPS (Lightsail / DO / Mythic Beasts) with Caddy TLS and systemd/Docker Compose.
-5. **M5 — `aws-spot` Wake-on-Request Driver:** S3 model sync, Lambda gatekeeper, Spot `g6.xlarge` worker, idle self-termination, and hard budget caps.
+5. **M5 — `aws-spot` Wake-on-Request Driver:** S3 model sync, cloud-agnostic `7mi-gate` wake/idle `Orchestrator` (single-flight `Up()`, `503 Retry-After: 30`, in-flight-safe `Down()`), Spot `g6.xlarge` worker, idle self-termination fallback, and hard budget caps.
 6. **M6 — The Book (EPUB):** Write the companion guide once the repo and CLI are battle-tested.

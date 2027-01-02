@@ -78,7 +78,8 @@ go test ./...
 - [x] Approval-gated `web_search` (`searxng` / `brave`), loopback web UI, `7mi tools` CLI
 - [x] Portable Docker Compose, hardened `systemd` units, Caddy TLS, macOS `launchd`
 - [x] AWS `g6.xlarge` L4 live verification, `aws-spot` driver & budget guard plumbing
-- [ ] Live AWS Spot launch-template + golden AMI + idle self-reap run (waiting on Spot quota)
+- [x] Cloud-agnostic wake-on-request & in-flight-safe idle auto-stop orchestrator in `7mi-gate` (zero Lambda/SaaS)
+- [ ] Live AWS Spot launch-template + golden AMI + idle self-reap run (8 Spot vCPUs approved!)
 - [ ] Companion book / EPUB
 
 Deep technical architecture lives in [ARCHITECTURE.md](ARCHITECTURE.md). All upstream projects, runtimes, and models are credited in [credits.md](credits.md).

@@ -8,17 +8,20 @@
 
 Every model and sidecar file across all three built-in profiles has a **pinned SHA-256 checksum** verified on download and by `7mi models check`.
 
-| Profile | Target Hardware | Model ID | Kind | File | Size | SHA-256 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`tiny`** | 8 GB laptop or 1–2 GB CPU VPS | `chat-tiny` | `llm` | `qwen2.5-1.5b-instruct-q4_k_m.gguf` | ~1.0 GB | **Pinned** |
-| | | `stt-tiny` | `stt` | `ggml-base.en.bin` | ~142 MB | **Pinned** |
-| | | `tts-tiny` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | **Pinned** |
-| **`mac-24gb`** | 24 GB Apple Silicon MacBook *(exclusive swap, 4-min TTL)* | `chat-14b` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.4 GB | **Pinned** |
-| | | `stt-base` | `stt` | `ggml-base.en.bin` | ~142 MB | **Pinned** |
-| | | `tts-piper` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | **Pinned** |
-| **`gpu-24gb`** | AWS `g6.xlarge` (24 GB L4) or home 24 GB GPU *(CUDA `--n-gpu-layers 99`)* | `chat-14b-gpu` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.4 GB | **Pinned** |
-| | | `stt-base-gpu` | `stt` | `ggml-base.en.bin` | ~142 MB | **Pinned** |
-| | | `tts-piper-gpu` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | **Pinned** |
+| Profile | Target Hardware | Model ID | Kind | File | Size | Context / TTL | SHA-256 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`tiny`** | 8 GB laptop or 1–2 GB CPU VPS *(exclusive swap)* | `chat-tiny` | `llm` | `qwen2.5-1.5b-instruct-q4_k_m.gguf` | ~1.0 GB | `4096` / 5 min | `6a1a2eb6…` *(pinned)* |
+| | | `stt-tiny` | `stt` | `ggml-base.en.bin` | ~142 MB | — / 3 min | `a03779c8…` *(pinned)* |
+| | | `tts-tiny` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | — / 3 min | `5efe09e6…` / `efe19c41…` *(pinned)* |
+| **`mac-24gb`** | 24 GB Apple Silicon MacBook *(exclusive swap, Metal)* | `chat-14b` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.4 GB | `8192` / 4 min | `e47ad95d…` *(pinned)* |
+| | | `stt-base` | `stt` | `ggml-base.en.bin` | ~142 MB | — / 3 min | `a03779c8…` *(pinned)* |
+| | | `tts-piper` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | — / 3 min | `5efe09e6…` / `efe19c41…` *(pinned)* |
+| **`gpu-24gb`** | AWS `g6.xlarge` (24 GB L4) or home 24 GB GPU *(CUDA `--n-gpu-layers 99`)* | `chat-14b-gpu` | `llm` | `Qwen2.5-14B-Instruct-Q4_K_M.gguf` | ~8.4 GB | `16384` / 5 min | `e47ad95d…` *(pinned)* |
+| | | `stt-base-gpu` | `stt` | `ggml-base.en.bin` | ~142 MB | — / 3 min | `a03779c8…` *(pinned)* |
+| | | `tts-piper-gpu` | `tts` | `en_US-lessac-medium.onnx` (+ `.onnx.json`) | ~61 MB | — / 3 min | `5efe09e6…` / `efe19c41…` *(pinned)* |
+
+> **Full 64-hex checksums** live right inside [`internal/profile/profiles/`](../internal/profile/profiles/) (`tiny.json`, `mac-24gb.json`, `gpu-24gb.json`).
+> **Live L4 benchmark (`gpu-24gb` on AWS `g6.xlarge`):** `1,205 tok/s` prompt processing, `27.2 tok/s` generation, Piper TTS → CUDA Whisper STT round-trip verified.
 
 Inspect or verify any profile from the CLI:
 

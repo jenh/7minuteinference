@@ -7,7 +7,7 @@
 | **Rough cost** | **~$1–$3/mo idle** (S3 model storage only) · **~$0.62–$0.68/hr Spot** or **~$0.80/hr On-Demand** while awake *(check live pricing in your region)* |
 | **Verified live on** | AWS `g6.xlarge` (`us-east-1`, Ubuntu 24.04 Deep Learning OSS Nvidia Driver GPU AMI, `80 GB gp3` root volume) |
 
-> **Current status:** Full inference stack (`chat-14b-gpu`, `tts-piper-gpu`, `stt-base-gpu`, SearXNG, approval gate, privacy logs, `/run/7mi/last-activity`) is **verified live on an L4** and all `gpu-24gb` models are **SHA-256 pinned**. Live Spot wake/reap via Launch Template + golden AMI is the next step once Spot quota is approved.
+> **Current status:** Full inference stack (`chat-14b-gpu`, `tts-piper-gpu`, `stt-base-gpu`, SearXNG, approval gate, privacy logs, `/run/7mi/last-activity`) is **verified live on an L4**, all `gpu-24gb` models are **SHA-256 pinned**, **8 Spot vCPUs are approved**, and the **cloud-agnostic wake/idle orchestrator** is built & unit-tested inside `7mi-gate`. Next step: private S3 vault + golden Spot AMI + live `7mi aws up|down` test!
 
 ---
 
@@ -100,9 +100,30 @@ And for `7mi aws` workers, confirm:
 
 ---
 
+## Built-In Wake/Idle Orchestration (No Lambda, No Extra Accounts!)
+
+`7mi-gate` now includes a pure-Go, **cloud-agnostic** wake-on-request and idle auto-stop orchestrator (`internal/gate/orchestrator.go`) so you don't need Lambda, API Gateway, DynamoDB, or Tailscale:
+
+- **Mode A — Always-on tiny gatekeeper + WireGuard *(best for apps & friends)*:**
+  Run `7mi-gate` + Caddy on one tiny VPS ($3.50–$5/mo Lightsail or free-tier GCP `e2-micro`) with a static IP and domain. Have ephemeral GPU workers dial out over plain WireGuard, and start `7mi-gate` with:
+  ```bash
+  7mi-gate --config /etc/7mi/7mi.json \
+    --keys /etc/7mi/keys.json \
+    --aws-spot-config /etc/7mi/aws-spot.json \
+    --worker-endpoint http://10.8.0.2:9090
+  ```
+  - **Auth-gated wake:** bad/missing keys can **never** wake a GPU.
+  - **Single-flight `Up()`:** concurrent requests trigger only one launch and get **`503` + `Retry-After: 30`** (`worker_waking`) while booting.
+  - **Hard budget cap:** returns **`429 budget_exceeded`** with cooldown when daily/monthly awake hours hit their cap.
+  - **Safe idle stop:** stops the worker after `idleStopMinutes` with **zero in-flight requests** (`inFlight == 0`).
+  - **Cloud portability:** moving AWS → GCP → Azure only swaps the `internal/driver.Driver` implementation (`Status`, `Up`, `Down`).
+
+- **Mode B — Solo / batch *(zero always-on box, ~$1–$3/mo idle)*:**
+  Run `7mi aws up` → SSH tunnel → work → `7mi aws down`. The worker's `7mi-idle-reap.timer` acts as a dead-man's switch automatically if you forget!
+
 ## Built-In Guardrails
 
-- **Idle self-termination:** `7mi-gate` writes `/run/7mi/last-activity` at boot and every 30s (`deploy/systemd/7mi-gate.service`), and [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh) installs `7mi-idle-reap.timer` (IMDSv2) to terminate the worker automatically after `IDLE_STOP_MINUTES`.
+- **Idle self-termination (safety belt):** `7mi-gate` writes `/run/7mi/last-activity` at boot and every 30s (`deploy/systemd/7mi-gate.service`), and [../deploy/aws/user-data.sh](../deploy/aws/user-data.sh) installs `7mi-idle-reap.timer` (IMDSv2) to terminate the worker automatically after `IDLE_STOP_MINUTES`.
 - **Budget reconciliation:** `7mi aws budget` checks live EC2 state and closes stale local sessions if AWS reclaimed Spot or the instance self-terminated.
 - **No baked secrets:** set `SSM_CONFIG_PREFIX=/7mi` in `user-data.sh` to load `env` and `keys.json` at boot.
-- **Offline tests:** `go test -v ./internal/driver ./internal/profile` runs without AWS credentials or spend.
+- **Offline tests:** `go test -v ./internal/driver ./internal/gate ./internal/profile` runs without AWS credentials or spend.

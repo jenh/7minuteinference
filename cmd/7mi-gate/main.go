@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jenh/7minuteinference/internal/config"
+	"github.com/jenh/7minuteinference/internal/driver"
 	"github.com/jenh/7minuteinference/internal/gate"
 	"github.com/jenh/7minuteinference/internal/keys"
 )
@@ -20,6 +21,8 @@ func main() {
 	cfgPath := flag.String("config", "7mi.json", "path to 7mi.json")
 	keysPath := flag.String("keys", "keys.json", "path to hashed keys.json store")
 	activityFile := flag.String("activity-file", "", "optional path to write unix epoch timestamp of last activity (e.g. /run/7mi/last-activity)")
+	awsSpotCfgPath := flag.String("aws-spot-config", "", "optional path to aws-spot.json to enable wake-on-request and idle auto-stop")
+	workerEndpoint := flag.String("worker-endpoint", "", "optional private upstream URL override for managed workers (e.g. http://10.8.0.2:9090)")
 	flag.Parse()
 
 	cfg, err := config.Load(*cfgPath)
@@ -64,14 +67,43 @@ func main() {
 		os.Exit(1)
 	}
 
+	var orch *gate.Orchestrator
+	if *awsSpotCfgPath != "" {
+		if cfg.Driver != config.DriverAWSSpot {
+			logger.Error("aws_spot_config_requires_driver", "driver", cfg.Driver, "expected", config.DriverAWSSpot)
+			os.Exit(1)
+		}
+		spotCfg, err := driver.LoadAWSSpotConfig(*awsSpotCfgPath)
+		if err != nil {
+			logger.Error("aws_spot_config_load_failed", "err", err.Error())
+			os.Exit(1)
+		}
+		drv, err := driver.NewAWSSpotDriver(spotCfg, cfg.Budget, nil)
+		if err != nil {
+			logger.Error("aws_spot_driver_init_failed", "err", err.Error())
+			os.Exit(1)
+		}
+		orch, err = gate.NewOrchestrator(gate.OrchestratorOptions{
+			Driver:           drv,
+			IdleStopMinutes:  cfg.Budget.IdleStopMinutes,
+			EndpointOverride: *workerEndpoint,
+			Logger:           logger,
+		})
+		if err != nil {
+			logger.Error("orchestrator_init_failed", "err", err.Error())
+			os.Exit(1)
+		}
+	}
+
 	handler, err := gate.New(gate.Options{
-		Config:      cfg,
-		Keys:        keyStore,
-		Tools:       toolMgr,
-		UpstreamKey: upstreamKey,
-		IPSalt:      os.Getenv("SEVENMI_IP_SALT"),
-		Logger:      logger,
-		Alerter:     alerter,
+		Config:       cfg,
+		Keys:         keyStore,
+		Tools:        toolMgr,
+		Orchestrator: orch,
+		UpstreamKey:  upstreamKey,
+		IPSalt:       os.Getenv("SEVENMI_IP_SALT"),
+		Logger:       logger,
+		Alerter:      alerter,
 	})
 	if err != nil {
 		logger.Error("gate_init_failed", "err", err.Error())
@@ -92,6 +124,9 @@ func main() {
 
 	if *activityFile != "" {
 		gate.StartActivityFlusher(ctx, handler, *activityFile, 30*time.Second, logger)
+	}
+	if orch != nil {
+		orch.StartIdleLoop(ctx, handler, time.Minute)
 	}
 
 	go func() {
