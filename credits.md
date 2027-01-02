@@ -4,7 +4,7 @@ Tracking all third-party tools, runtimes, models, and assets used or referenced 
 
 ## Inference & Routing Stack
 
-- **[llama.cpp](https://github.com/ggml-org/llama.cpp)** — Fast, portable C/C++ LLM inference engine and `llama-server` OpenAI-compatible runtime.
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)** — Fast, portable C/C++ LLM inference engine, `llama-server` OpenAI-compatible runtime, and companion `cudart-` CUDA runtime archives for Linux GPU builds.
 - **[llama-swap](https://github.com/mostlygeek/llama-swap)** — Lightweight Go proxy for dynamic model loading, TTL unloading, and multi-backend OpenAI-compatible routing.
 - **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** — Portable C/C++ port of OpenAI's Whisper for local Speech-to-Text (`whisper-server`).
 - **[Piper](https://github.com/OHF-Voice/piper1-gpl)** *(originally rhasspy/piper)* — Fast, lightweight local neural TTS engine well suited for CPU-only systems.
@@ -21,6 +21,10 @@ Tracking all third-party tools, runtimes, models, and assets used or referenced 
 
 - **[sevenminutevpn / The Seven Minute Server](https://github.com/jenh/sevenminutevpn)** — Original rapid, hardened, self-hosted server concept by Jen Harvey Hugg (`jenh`).
 
+## Build & Engineering Collaborators
+
+- **[Google Antigravity](https://antigravity.google/)** & **Gemini Helium** — Pair-programming partner for architecture, Go implementation, security/privacy hardening, live AWS/AL2023/Ubuntu/L4 debugging, CI workflows, and documentation.
+
 ## Security & Privacy Audit
 
 - **Pi coding agent** (`deepseek/deepseek-v4.1-flash` via OpenRouter) — Independent security & privacy audit of the Go CLI/gate, tool-approval flow, key store, model downloader, and deployment bundle ([`SECURITY_AUDIT.md`](SECURITY_AUDIT.md)); follow-up review of the remediation changes ([`SECURITY_FIX_REVIEW.md`](SECURITY_FIX_REVIEW.md)).
@@ -32,7 +36,7 @@ Tracking all third-party tools, runtimes, models, and assets used or referenced 
 - **[whisper.cpp `ggml-base.en.bin`](https://huggingface.co/ggerganov/whisper.cpp)** (~142 MB) — OpenAI Whisper base English model converted to GGML format by Georgi Gerganov / `ggml-org`.
 - **[Piper `en_US-lessac-medium`](https://huggingface.co/rhasspy/piper-voices)** (`en_US-lessac-medium.onnx` + `.onnx.json`, ~64 MB) — Fast CPU-friendly English voice from `rhasspy/piper-voices`.
 
-### `mac-24gb` Profile
-- **[Qwen2.5-14B-Instruct-GGUF](https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF)** (`Qwen2.5-14B-Instruct-Q4_K_M.gguf`, ~8.99 GB) — Single-file Q4_K_M quantization by `bartowski` (base model by Qwen / Alibaba Cloud). Pairs with `whisper.cpp` `ggml-base.en.bin` and Piper `en_US-lessac-medium` credited above.
+### `mac-24gb` & `gpu-24gb` Profiles
+- **[Qwen2.5-14B-Instruct-GGUF](https://huggingface.co/bartowski/Qwen2.5-14B-Instruct-GGUF)** (`Qwen2.5-14B-Instruct-Q4_K_M.gguf`, ~8.4 GiB) — Single-file Q4_K_M quantization by `bartowski` (base model by Qwen / Alibaba Cloud). Pairs with `whisper.cpp` `ggml-base.en.bin` and Piper `en_US-lessac-medium` credited above. All model and sidecar files are SHA-256 pinned.
 
-*(Additional `cpu-small` and `gpu-24gb` model weights and licenses will be added here as each profile manifest is pinned.)*
+*(Additional `cpu-small` and future upgraded `gpu-24gb` model weights and licenses will be added here as each manifest is pinned.)*
